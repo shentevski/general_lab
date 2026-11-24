@@ -46,7 +46,10 @@ Recalibrate after anything moves: the prisms, the DMD, or the fibre.
    background is taken before and after (interpolated in time) and subtracted.
 4. For each position it finds the peak in `wl_min_nm`–`wl_max_nm`: its centre
    (`peak_method`), FWHM and height. A position isn't used if the peak is dimmer than
-   `min_peak_counts`, clipped, or at the band edge.
+   `min_peak_counts`, clipped, or at the band edge. A clipped line's half maximum is
+   unknown, so its FWHM comes from its unclipped flanks instead: a band blurred by a
+   Gaussian is fitted to them, the clipped pixels counting only as "at least this"
+   (`fwhm_method` says which; within ~5 % when the top 10 % of the line is clipped).
 5. It fits a polynomial wavelength(offset) of `fit_order`. A prism's dispersion is smooth but
    not linear: in the simulation it goes from 0.08 to 0.18 nm per row across the chip.
    Positions more than `max_residual_nm` off the fit are dropped one at a time and the fit is
@@ -56,11 +59,16 @@ Output in `<data_dir>/calibrations/<date>_<time>/`:
 
 | file | contents |
 |---|---|
-| `dmd_calibration.csv` | `offset_rows`, `wavelength_nm` (the fit, blank outside the measured range), `measured_nm`, `fwhm_nm`, `peak_counts`, `residual_nm`, `used`, `status` |
+| `dmd_calibration.csv` | `offset_rows`, `wavelength_nm` (the fit, blank outside the measured range), `measured_nm`, `fwhm_nm`, `fwhm_method`, `peak_counts`, `residual_nm`, `used`, `status` |
 | `calibration_spectra.csv` | every background‑subtracted spectrum, one column per offset |
 | `background.csv` | the backgrounds before and after |
 | `calibration_run.json` | settings, fit coefficients, summary; the measurement checks the geometry against it |
-| `calibration.png` | spectra, fit, residuals, FWHM |
+| `calibration.png` | spectra, fit, residuals, FWHM of every position (used, outlier, clipped) |
+
+`python dmd_calibration.py --reanalyse <calibration folder>` redoes the peaks, widths, fit and
+figure from a saved scan, without hardware, with the analysis settings now in
+`dmd_calibration.json`. It writes into `<folder>/reanalysis_<date>_<time>/`, which the
+measurement scripts never pick up by themselves.
 
 `dmd_measure.py` only reads `offset_rows` and `wavelength_nm`, and interpolates linearly
 between rows. A wavelength goes to the nearest whole mirror row; the script prints the

@@ -3,6 +3,9 @@
 
     python dmd_calibration.py               # reads dmd_calibration.json
     python dmd_calibration.py --simulate    # rehearse, no hardware
+    python dmd_calibration.py --reanalyse <calibration folder>
+                                            # redo the peaks, widths, fit and
+                                            # figure from a saved scan (no hardware)
 
     source -> prism -> spectrum on the DMD -> prism (recombine) -> spectrometer
 
@@ -13,6 +16,13 @@ centre wavelength of that peak (peak_method) and its FWHM. A polynomial
 wavelength(offset) of fit_order is fitted through the centres -- a prism's
 dispersion is smooth but not linear -- and positions off it by more than
 max_residual_nm are dropped.
+
+The FWHM is the width at half the peak. A clipped line has no measurable peak,
+so its width comes from its unclipped flanks instead: a band blurred by a
+Gaussian is fitted to them, the clipped pixels counting only as "at least
+this" (fwhm_method in the CSV says which). Clipped positions still stay out of
+the wavelength fit. The figure shows the width of every position that has a
+peak, marked by whether it was used, an outlier, or clipped.
 
 Before the scan:
   * the DMD passes everything and you type an exposure: this is the brightest
@@ -29,6 +39,9 @@ Output, in <data_dir>/calibrations/<date>_<time>/:
   calibration_spectra.csv every background-subtracted spectrum, one column per offset
   calibration_run.json    settings, fit, summary
   calibration.png
+--reanalyse writes the same files (not the spectra) into a reanalysis_<date>_<time>
+subfolder of the calibration it reads, so it never becomes "the newest
+calibration" that the measurement scripts pick up.
 """
 
 from __future__ import annotations
@@ -37,13 +50,16 @@ import argparse
 import json
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 
 from dmd_common import (CAL_NAME, CAL_RUN, HERE, ask_exposure, clipped, data_root,
                         fill_report, find_peak, finish_figure, float_or_none, get_plt,
                         hardware_args, int_or_none, interp_background, make_rig,
-                        new_folder, offset_limits, parse_config, stamp, str2bool, write_csv)
+                        new_folder, offset_limits, parse_config, read_csv, stamp, str2bool,
+                        write_csv)
+from dmd_common import _erf
 
 
 def check_exposure(r, a, band):
@@ -130,7 +146,91 @@ def fit_mapping(off, wl, ok, order, max_resid):
         used[int(np.argmax(res))] = False
 
 
-def plot(a, wl_px, net, off, cen, fwhm, used, ok, P, lo_off, hi_off, run):
+# --------------------------------------------------------------------------- #
+# the width of a clipped line
+# --------------------------------------------------------------------------- #
+
+CLIP_LEVEL = 0.95     # raw counts at or above this x full scale: "at least", not measured
+
+
+def _box_gauss(p, x):
+    """One DMD line on the spectrometer: a band w nm wide (the line's rows)
+    blurred by a Gaussian of sigma s (spot size, spectrometer resolution).
+    p = (height of the unblurred band, centre, w, s)."""
+    a, c, w, s = p
+    r2 = np.sqrt(2.0) * (abs(s) + 1e-6)
+    w = abs(w)
+    return 0.5 * a * (_erf((x - c + w / 2) / r2) - _erf((x - c - w / 2) / r2))
+
+
+def _fit_censored(p, x, y, at_least, iterations=200):
+    """Levenberg-Marquardt fit of _box_gauss to y. Where at_least (clipped
+    pixels) the true value is y or more, so only a model BELOW y costs."""
+    def resid(q):
+        r = y - _box_gauss(q, x)
+        r[at_least] = np.clip(r[at_least], 0.0, None)
+        return r
+
+    p = np.asarray(p, float)
+    r = resid(p)
+    cost, lam = float(r @ r), 1e-2
+    for _ in range(iterations):
+        J = np.empty((x.size, p.size))
+        for i in range(p.size):
+            d = np.zeros_like(p)
+            d[i] = 1e-6 * max(abs(p[i]), 1e-3)
+            J[:, i] = (r - resid(p + d)) / d[i]
+        g, H = J.T @ r, J.T @ J
+        while True:
+            step = np.linalg.solve(H + lam * np.diag(np.diag(H) + 1e-12), g)
+            r_new = resid(p + step)
+            if float(r_new @ r_new) < cost:
+                p, r, cost, lam = p + step, r_new, float(r_new @ r_new), lam / 3
+                break
+            lam *= 4
+            if lam > 1e8:
+                return p
+        if np.abs(step).max() < 1e-7 * max(1.0, np.abs(p).max()):
+            break
+    return p
+
+
+def clipped_width(wl, net, raw, full_scale, centre_nm, fwhm_nm):
+    """(FWHM nm, height counts) of a clipped line from its unclipped flanks,
+    or (nan, nan) when they don't pin it down.
+
+    _box_gauss is fitted to the pixels within 2.5 x the flat-top FWHM of the
+    centre; pixels at or above CLIP_LEVEL x full scale only say "at least
+    this". The FWHM is the model's width at half its height. Tested on the
+    20261123_114453 calibration by cutting the top off lines that did not
+    clip: with the top 10 % cut the width comes back within ~5 %; with a
+    quarter cut it comes out up to ~10 % too wide.
+    """
+    if not (np.isfinite(centre_nm) and np.isfinite(fwhm_nm) and fwhm_nm > 0):
+        return np.nan, np.nan
+    near = np.abs(wl - centre_nm)
+    top = float(np.max(net[near <= max(fwhm_nm, 2 * np.median(np.diff(wl)))]))
+    m = (near <= 2.5 * fwhm_nm) & (net > 0.03 * top)
+    x, y = wl[m], net[m]
+    at_least = raw[m] >= CLIP_LEVEL * full_scale
+    free = ~at_least
+    if (x[free] < centre_nm).sum() < 3 or (x[free] > centre_nm).sum() < 3:
+        return np.nan, np.nan
+    p = _fit_censored([1.05 * top, centre_nm, 0.8 * fwhm_nm, 0.25 * fwhm_nm],
+                      x, y, at_least)
+    xx = np.linspace(centre_nm - 3 * fwhm_nm, centre_nm + 3 * fwhm_nm, 4001)
+    yy = _box_gauss(p, xx)
+    height = float(yy.max())
+    above = xx[yy >= 0.5 * height]
+    if not np.isfinite(height) or height <= 0 or above.size < 2:
+        return np.nan, np.nan
+    width = float(above[-1] - above[0])
+    if not 0.5 * fwhm_nm <= width <= 2.0 * fwhm_nm or above[0] <= xx[0] or above[-1] >= xx[-1]:
+        return np.nan, np.nan
+    return width, height
+
+
+def plot(a, wl_px, net, off, cen, fwhm, used, ok, status, P, lo_off, hi_off, run):
     plt = get_plt(a.show_plots)
     if plt is None:
         return
@@ -164,10 +264,62 @@ def plot(a, wl_px, net, off, cen, fwhm, used, ok, P, lo_off, hi_off, run):
     else:
         ax[1, 0].set_axis_off()
 
-    ax[1, 1].plot(cen[used], fwhm[used], "o", ms=4)
-    ax[1, 1].set(xlabel="wavelength (nm)", ylabel="FWHM (nm)", title="width of the line's peak")
+    has = np.isfinite(cen) & np.isfinite(fwhm)
+    clip = has & (status == "clipped")
+    rest = has & ~used & ~(ok & ~used) & ~clip
+    for mask, label, style in (
+            (has & used, "used in the fit", dict(marker="o", ms=4, color="C0")),
+            (has & ok & ~used, "outlier (off the fit)", dict(marker="x", ms=5, color="C3")),
+            (clip, "clipped: from the flanks", dict(marker="s", ms=5, mfc="none", color="C1")),
+            (rest, "dim / at band edge", dict(marker=".", ms=5, color="0.6"))):
+        if mask.any():
+            ax[1, 1].plot(cen[mask], fwhm[mask], ls="", label=label, **style)
+    ax[1, 1].set(xlabel="measured centre (nm)", ylabel="FWHM (nm)",
+                 title="width of the line's peak (every position)")
+    if has.any():
+        ax[1, 1].legend(fontsize=9)
     fig.tight_layout()
     finish_figure(plt, fig, run / "calibration.png", a.show_plots)
+
+
+def reanalyse(a) -> int:
+    """The analysis of a saved scan again, with this code and the analysis
+    settings now in force (peak_method, peak_threshold_rel, min_peak_counts,
+    wl_min_nm / wl_max_nm, fit_order, max_residual_nm). The scan itself (line
+    width, geometry, full scale) is taken from the saved calibration_run.json."""
+    src = Path(a.reanalyse).expanduser()
+    folder = src.parent if src.is_file() else src
+    spectra, bg_file, meta_file = (folder / "calibration_spectra.csv",
+                                   folder / "background.csv", folder / CAL_RUN)
+    for f in (spectra, bg_file):
+        if not f.is_file():
+            raise SystemExit(f"not found: {f} -- give a calibration folder")
+    old = json.loads(meta_file.read_text()) if meta_file.is_file() else {}
+    saved = old.get("settings", {})
+    for key in ("line_width_rows", "full_scale_counts", "orientation", "line_on",
+                "dmd_width", "dmd_height", "simulate"):
+        if key in saved:
+            setattr(a, key, saved[key])
+
+    d = read_csv(spectra)
+    wl_px = np.asarray(d.pop("wavelength_nm"), float)
+    names = list(d)
+    offsets = np.array([int(c.replace("offset_", "")) for c in names])
+    net = np.array([d[c] for c in names], float)
+    b = read_csv(bg_file)
+    t_b0, t_b1 = old.get("background_times_s", [0.0, 1.0])
+    # the per-position times were not saved: the clip test uses the mean background,
+    # which is a few hundred counts against a full scale of tens of thousands
+    raw = net + 0.5 * (b["before"] + b["after"])[None, :]
+    if np.nanmax(b["before"]) >= 0.98 * a.full_scale_counts or \
+            np.nanmax(b["after"]) >= 0.98 * a.full_scale_counts:
+        print("  WARNING: a saved background is itself clipped -- light reached the "
+              "spectrometer while it was taken; these spectra are not trustworthy")
+    print(f"reanalysing: {folder} ({offsets.size} positions)")
+    return analyse_and_save(a, offsets, wl_px, raw, net, (b["before"], b["after"], t_b0, t_b1),
+                            old.get("hardware", {"backend": "reanalysis"}), None, folder,
+                            f"reanalysis_{stamp()}", write_spectra=False,
+                            extra={"reanalysis_of": str(folder)})
 
 
 def main(argv=None) -> int:
@@ -199,7 +351,12 @@ def main(argv=None) -> int:
                    help="positions further than this from the fit are dropped")
     g.add_argument("--show-plots", type=str2bool, default=True, dest="show_plots")
     g.add_argument("--notes", default="")
+    g.add_argument("--reanalyse", metavar="FOLDER", default=None,
+                   help="a calibration folder (or its dmd_calibration.csv): redo the "
+                        "analysis from its saved spectra, no hardware")
     a = parse_config(ap, argv, HERE / "dmd_calibration.json")
+    if a.reanalyse:
+        return reanalyse(a)
 
     step = abs(a.offset_step) or 1
     sign = 1 if a.offset_stop >= a.offset_start else -1
@@ -232,7 +389,15 @@ def main(argv=None) -> int:
         hardware = r.describe()
         truth = ([r.true_centre(o, a.line_width_rows) for o in offsets]
                  if r.simulated else None)
+    return analyse_and_save(a, offsets, wl_px, raw, net, (bg0, bg1, t_b0, t_b1), hardware,
+                            truth, data_root(a) / "calibrations", run_name)
 
+
+def analyse_and_save(a, offsets, wl_px, raw, net, bgs, hardware, truth, parent, run_name,
+                     write_spectra=True, extra=None):
+    """Peaks, widths, the fit, the report, the files and the figure."""
+    bg0, bg1, t_b0, t_b1 = bgs
+    band = (wl_px >= a.wl_min_nm) & (wl_px <= a.wl_max_nm)
     # ---- peaks ----------------------------------------------------------- #
     n = offsets.size
     cen, fwhm, peak = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
@@ -252,6 +417,17 @@ def main(argv=None) -> int:
         elif p["lo_nm"] <= wl_px[band][0] or p["hi_nm"] >= wl_px[band][-1]:
             status[k] = "at band edge"
     ok = status == "ok"
+
+    # a clipped line's half maximum is unknown: its width from the flanks
+    fwhm_method = np.where(np.isfinite(fwhm), "half max", "").astype(object)
+    n_flank = 0
+    for k in np.flatnonzero(status == "clipped"):
+        w, _ = clipped_width(wl_px, net[k], raw[k], a.full_scale_counts, cen[k], fwhm[k])
+        if np.isfinite(w):
+            fwhm[k], fwhm_method[k] = w, "flanks (clipped)"
+            n_flank += 1
+        else:
+            fwhm[k], fwhm_method[k] = np.nan, "clipped: flanks too short"
 
     P, used = fit_mapping(offsets.astype(float), cen, ok, a.fit_order, a.max_residual_nm)
     status[ok & ~used] = "outlier"
@@ -307,29 +483,39 @@ def main(argv=None) -> int:
     for s in ("clipped", "dim", "outlier", "at band edge"):
         if (status == s).any():
             print(f"  {np.sum(status == s)} positions {s}")
+    if (status == "clipped").any():
+        print(f"  widths of clipped positions from their flanks: {n_flank} of "
+              f"{np.sum(status == 'clipped')} (lower the exposure to measure them directly)")
 
     # ---- save ------------------------------------------------------------ #
-    run = new_folder(data_root(a) / "calibrations", run_name)
+    run = new_folder(parent, run_name)
     write_csv(run / CAL_NAME, {
         "offset_rows": offsets, "wavelength_nm": wl_fit, "measured_nm": cen,
-        "fwhm_nm": fwhm, "peak_counts": peak, "residual_nm": resid,
-        "used": used.astype(int), "status": status.astype(str)})
-    cols = {"wavelength_nm": wl_px}
-    cols.update({f"offset_{o:+d}": net[k] for k, o in enumerate(offsets)})
-    write_csv(run / "calibration_spectra.csv", cols)
-    write_csv(run / "background.csv", {"wavelength_nm": wl_px, "before": bg0, "after": bg1})
+        "fwhm_nm": fwhm, "fwhm_method": fwhm_method.astype(str), "peak_counts": peak,
+        "residual_nm": resid, "used": used.astype(int), "status": status.astype(str)})
+    if write_spectra:
+        cols = {"wavelength_nm": wl_px}
+        cols.update({f"offset_{o:+d}": net[k] for k, o in enumerate(offsets)})
+        write_csv(run / "calibration_spectra.csv", cols)
+        write_csv(run / "background.csv", {"wavelength_nm": wl_px, "before": bg0,
+                                           "after": bg1})
     meta = {"kind": "dmd_calibration", "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "settings": vars(a), "hardware": hardware, "summary": summary,
             "fit": None if P is None else {
                 "order": a.fit_order,
                 "coef_low_to_high": [float(c) for c in P.convert().coef],
                 "note": "wavelength_nm = sum(coef[i] * offset**i)"},
-            "background_times_s": [t_b0, t_b1], "notes": a.notes}
+            "background_times_s": [t_b0, t_b1], "notes": a.notes, **(extra or {})}
     (run / CAL_RUN).write_text(json.dumps(meta, indent=2, default=str))
     print(f"\nsaved: {run / CAL_NAME}")
-    print("dmd_measure.py takes the newest calibration automatically "
-          "(or set calibration_file in dmd_measure.json).")
-    plot(a, wl_px, net, offsets.astype(float), cen, fwhm, used, ok, P, lo_off, hi_off, run)
+    if write_spectra:
+        print("dmd_measure.py takes the newest calibration automatically "
+              "(or set calibration_file in dmd_measure.json).")
+    else:
+        print("(a reanalysis: the measurement scripts do not pick it up by themselves -- "
+              "set calibration_file to it to use it)")
+    plot(a, wl_px, net, offsets.astype(float), cen, fwhm, used, ok, status, P, lo_off, hi_off,
+         run)
     return 0
 
 
