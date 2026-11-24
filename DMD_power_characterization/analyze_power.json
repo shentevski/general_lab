@@ -1,0 +1,13 @@
+{
+  "band_halfwidth_nm": null,
+  "window_fwhm": 1.5,
+  "search_nm": 5,
+  "min_signal_counts": 300,
+  "min_power_snr": 10,
+
+  "error": "sem",
+  "drift_correction": true,
+  "fit_order": 4,
+
+  "show_plots": true
+}

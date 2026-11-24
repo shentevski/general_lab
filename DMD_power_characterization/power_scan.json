@@ -1,0 +1,21 @@
+{
+  "calibration_file": null,
+  "line_width_rows": 20,
+  "exposure_ms": null,
+  "frames": 5,
+
+  "scan_start_nm": null,
+  "scan_stop_nm": null,
+  "scan_step_nm": 5,
+  "reference_every": 10,
+
+  "pm_serial": null,
+  "pm_average_count": 100,
+  "pm_readings": 5,
+  "pm_discard": 1,
+  "pm_settle_s": 0.2,
+  "pm_range_w": null,
+  "zero_pm": true,
+
+  "notes": ""
+}
