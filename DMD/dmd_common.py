@@ -322,6 +322,7 @@ class Rig(_RigBase):
         s = self.spec.snap()
         if self.wl is None:
             self.wl = np.asarray(s.wavelengths, float)
+        self.last_used = (float(s.exposure_ms), int(s.hw_average))   # what it really did
         return np.asarray(s.intensities, float)
 
     def _shutter(self, open_):
@@ -449,6 +450,7 @@ class SimRig(_RigBase):
         return self.clock
 
     def snap(self):
+        self.last_used = (self.exposure_ms, self.hw_average)
         self.clock += self.exposure_ms * self.hw_average / 1e3 + 0.03
         drift = ((1 + 0.003 * math.sin(2 * math.pi * self.clock / 600))
                  * (1 + 0.001 * self.rng.normal()))

@@ -857,8 +857,9 @@ def scan(r, a, cal, state, root):
 # --------------------------------------------------------------------------- #
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__,
+def build_parser(description=__doc__):
+    """The measurement settings (dmd_measure.json), also used by dmd_diagnose.py."""
+    ap = argparse.ArgumentParser(description=description,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     hardware_args(ap)
     g = ap.add_argument_group("measurement")
@@ -886,8 +887,13 @@ def main(argv=None) -> int:
                    help="in/out and absorbance only where sample-out has this much")
     g.add_argument("--show-plots", type=str2bool, default=True, dest="show_plots")
     g.add_argument("--notes", default="")
-    g.add_argument("--analyze", metavar="FILE", default=None,
-                   help="analyse saved data again: a *_meta.json, or a scan folder")
+    return ap
+
+
+def main(argv=None) -> int:
+    ap = build_parser()
+    ap.add_argument("--analyze", metavar="FILE", default=None,
+                    help="analyse saved data again: a *_meta.json, or a scan folder")
     a = parse_config(ap, argv, HERE / "dmd_measure.json", HERE / "dmd_calibration.json")
 
     if a.analyze:

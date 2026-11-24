@@ -13,6 +13,7 @@ source → prism → spectrum on the DMD (lines pick bands) → prism (recombine
 | `dmd_calibration.py` + `dmd_calibration.json` | steps one line across the DMD, finds each peak's centre wavelength → `dmd_calibration.csv` |
 | `dmd_measure.py` + `dmd_measure.json` | single measurements (1–3 wavelengths) and scans, sample in / out, analysis |
 | `dmd_common.py` | hardware, simulator, peak finder, calibration file |
+| `dmd_diagnose.py` | troubleshooting: why IN ≠ OUT with nothing in the beam, and where the time goes |
 
 Hardware: [`dlp6500-hid`](https://github.com/shentevski/dlp6500-hid) (`import dlpc900_hid`), the
 same library as `toggle_dmd_patterns.py`, and
@@ -270,6 +271,36 @@ is refused).
 
 Any key can be overridden for one run on the command line, e.g. `--line-width-rows 10`.
 A misspelled key in a JSON is rejected with the list of valid keys.
+
+## Troubleshooting: `dmd_diagnose.py`
+
+If an air‑vs‑air test does not give in/out ≈ 1, or a measurement is slow, run
+
+```
+python dmd_diagnose.py
+```
+
+Choose a bright wavelength and the exposure of the failing test, then leave everything alone
+for 1–3 minutes. It shows one line and, without anything moving, repeats what the measurement
+does, one step at a time:
+
+| test | what changes | what it would reveal |
+|---|---|---|
+| A | nothing (spectra back to back) | the noise of one spectrum |
+| D | the DMD blocks everything, then the line comes back (the DMD background) | the DMD not showing the same line again |
+| B | a pause (you typing or moving the sample) | a wrong first spectrum after a pause |
+| C1, C2 | the exposure set again, or changed and set back | a wrong first spectrum after an exposure change |
+| E | the single measurement itself, IN and OUT | the OUT/IN of the sequence with nothing moved |
+| A′ | nothing, at the end | drift over the run |
+
+`<<` marks a number that is more than 3 noise widths (and 1 %) away from 1. "What it
+means" names the cause. If nothing is marked, the sequence is fine and the difference came
+from the bench, for example an empty holder clipping the beam.
+
+It also times every step (one spectrum, a DMD pattern change, the background) and works out
+what one IN + OUT takes. At short exposures most of the time is the spectrometer's
+per‑spectrum overhead and the two DMD pattern changes of the DMD background. Results are saved
+in `<data_dir>/diagnostics/<date>_<time>/`.
 
 ## Rehearsal
 
