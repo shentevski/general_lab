@@ -1,0 +1,4 @@
+{
+  "data_root": "/Volumes/Extreme SSD/DMD_data",
+  "_note": "data root of the DMD scripts (DMD/, DMD_power_characterization/): copy to local.json (not tracked by git) and set data_root for this computer, e.g. E:\\DMD_data on Windows"
+}

@@ -16,8 +16,8 @@ wavelengths you type into line positions on the DMD.
 A menu (q quits):
   1  single measurement: 1, 2 or 3 wavelengths at once, an exposure and a
      number of frames, then sample IN -> frames, sample OUT -> frames.
-     Saved in <data_dir>/single/ as <date>_<time>_<n>wl_*.
-  2  scan, saved in <data_dir>/scan/<date>_<time>_<type>/:
+     Saved in <data root>/unassigned/single/ as <date>_<time>_<n>wl_*.
+  2  scan, saved in <data root>/unassigned/scan/<date>_<time>_<type>/:
      1  one peak stepped from start to stop: the whole scan with the sample
         IN, then the whole scan with it OUT;
      2  scanning + stationary peak: do the two wavelengths together do
@@ -25,6 +25,9 @@ A menu (q quits):
         stationary line alone. If nothing happens, both = scan + stat; the
         excess (sample IN, and sample OUT as the control) and the extra
         absorbance when both are on are reported with their significance.
+  3  live view (dmd_live.py): the spectrum in real time, with lines 1-3
+     switched on and off and their wavelengths typed in the window. Save
+     spectrum keeps the spectrum on screen (in live/).
 
 Frames: every spectrum is taken that many times (each one a separate
 spectrum of hw_average x exposure). Results are the mean over the frames;
@@ -42,12 +45,20 @@ After a measurement you choose the analysis, one or more:
   3  absorbance  -log10(in / out)        (positive when the sample absorbs)
 Single: on the whole spectrum, and on the counts integrated over each peak.
 Scan: on the counts integrated over the peak, at every step.
-A peak is integrated over its centre +- band_halfwidth_nm (null: +- its
-FWHM), the centre and FWHM taken from the sample-OUT spectrum. The integral
-is taken frame by frame; its mean and spread give the error, propagated:
+A peak is integrated over its centre +- band_halfwidth_nm (null: +- window_fwhm
+x its FWHM), the centre and FWHM taken from the sample-OUT spectrum. The
+integral is taken frame by frame; its mean and spread give the error, propagated:
   subtract    sqrt(e_in^2 + e_out^2)
   divide      T * sqrt((e_in/I_in)^2 + (e_out/I_out)^2)
   absorbance  sqrt((e_in/I_in)^2 + (e_out/I_out)^2) / ln 10
+
+Power units (power_conversion; null = counts): the integrated counts A of a
+line become its optical power P = F(lambda) x A / t, with t the exposure (ms)
+and F (W per count/ms) from the WM-AC3 power scan, at the line centre lambda
+the spectrometer measures. Printed and plotted in nW, spectra in nW/nm. It is
+done in the analysis, so --analyze redraws old data in nW. Divide and
+absorbance are ratios, the same in either unit. The error of F is a scale
+error common to all values: stated, not in the error bars.
 """
 
 from __future__ import annotations
@@ -55,22 +66,31 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import textwrap
 import time
 from pathlib import Path
 
 import numpy as np
 
-from dmd_common import (HERE, Calibration, ask_choice, ask_exposure, ask_float,
+HERE = Path(__file__).resolve().parent
+
+from dmd_common import code_version, run_dir                # noqa: E402
+from dmd_common import (Calibration, ask_choice, ask_exposure, ask_float,  # noqa: E402
                         ask_int, clipped, data_root, fill_report, find_calibration,
                         find_peak, finish_figure, float_or_none, get_plt, hardware_args,
                         interp_background, make_rig, new_folder, parse_config,
                         read_csv, stamp, str2bool, write_csv)
+from power_conversion import Conversion                     # noqa: E402
 
 SIDES = (("in", "Put the sample IN, then press Enter to measure..."),
          ("out", "Take the sample OUT, then press Enter to measure..."))
 ANALYSES = {"1": "subtract", "2": "divide", "3": "absorbance"}
 LABELS = {"subtract": "in - out (counts)", "divide": "in / out",
           "absorbance": "-log10(in / out)"}
+# results in nW: the spectrometer -> power conversion of WM-AC3 (reanalyse_power.py
+# --gap 498 508 --join), relative to the data root; power_conversion null = counts
+POWER_CONVERSION = ("WM-AC_series/WM-AC3/analysis/reanalysis_20261128_044637/"
+                    "20261124_190405_reanalysis_summary.json")
 
 
 # --------------------------------------------------------------------------- #
@@ -144,6 +164,153 @@ def error_note(a, n):
 
 
 # --------------------------------------------------------------------------- #
+# power units: counts -> nW
+# --------------------------------------------------------------------------- #
+
+_SAID = set()               # power-conversion warnings printed so far in this session
+
+
+def str_or_none(s):
+    return None if str(s).lower() in ("", "none", "null") else str(s)
+
+
+def load_conversion(a):
+    """The spectrometer -> power conversion named by power_conversion (relative
+    to the data root, or absolute), or None: results in counts. Also None,
+    with a warning, when the file is not there or not a conversion."""
+    if not a.power_conversion:
+        return None
+    p = Path(a.power_conversion).expanduser()
+    try:
+        if not p.is_absolute():
+            p = data_root(a, real=True) / p
+        if not p.is_file():
+            raise ValueError(f"not found: {p}")
+        return Conversion(p)
+    except SystemExit as e:                      # no data root (SSD unplugged?)
+        why = str(e)
+    except KeyError as e:
+        why = f"{p}: no {e} in it"
+    except (OSError, ValueError) as e:
+        why = str(e)
+    print(f"  WARNING: no power conversion -- {why}\n           results in counts "
+          f"(power_conversion in dmd_measure.json; null = counts)")
+    return None
+
+
+def say_warnings(warnings, indent="  "):
+    """Each power-conversion warning once per session, then only a count."""
+    new = [w for w in warnings if w not in _SAID]
+    for w in new:
+        print(textwrap.fill(w, 100, initial_indent=f"{indent}WARNING: ",
+                            subsequent_indent=indent + " " * 9, break_long_words=False,
+                            break_on_hyphens=False))
+    if new:
+        print(f"{indent}         (power_conversion null in dmd_measure.json = counts)")
+    if len(new) < len(warnings):
+        k = len(warnings) - len(new)
+        print(f"{indent}({k} power-conversion warning{'s' * (k > 1)} as above)")
+    _SAID.update(warnings)
+
+
+class Power:
+    """Counts -> nW for one measurement, P = F x A / t (see Conversion):
+      a line   1e9 F(centre) A / t              nW; A = its counts over its window
+      a pixel  1e9 F(lambda) counts / t / width nW/nm; width = the pixel's nm
+    F is taken at the line centre the spectrometer measures. A pixel inside a
+    line's window takes that line's F, so its nW/nm x width summed over the
+    window is the line's nW; other pixels take F at their own wavelength.
+    NaN outside the conversion's range."""
+
+    def __init__(self, conv, meta, a):
+        self.conv, self.a = conv, a
+        self.t = float(meta["exposure_ms"])
+        self.warnings = conv.check(meta.get("line_width_rows"), meta.get("hw_average"),
+                                   meta.get("background"), meta.get("calibration_file"),
+                                   a.window_fwhm, a.band_halfwidth_nm)
+        self.simulated = (meta.get("hardware") or {}).get("backend") == "simulated"
+
+    def factor(self, wl_nm):
+        """W per (count/ms) at wl_nm; NaN outside the range."""
+        return self.conv.factor_nan(wl_nm)
+
+    def per_count(self, wl_nm):
+        """nW per count of a line centred at wl_nm; NaN outside the range."""
+        return 1e9 * self.conv.factor_nan(wl_nm) / self.t
+
+    def pixel_scale(self, wl, windows=()):
+        """nW/nm per count of every pixel, and the wavelength its F is taken at.
+        windows: (lo, hi, centre, ...) of the lines; where two overlap, a pixel
+        goes with the nearer centre."""
+        wl = np.asarray(wl, float)
+        lam, best = wl.copy(), np.full(wl.shape, np.inf)
+        for w in windows:
+            dist = np.abs(wl - w[2])
+            take = (wl >= w[0]) & (wl <= w[1]) & (dist < best)
+            lam[take], best[take] = w[2], dist[take]
+        return 1e9 * self.conv.factor_nan(lam) / self.t / np.abs(np.gradient(wl)), lam
+
+    def window(self, plot=False):
+        a, pmk = self.a, " ± " if plot else " +- "
+        return (f"centre{pmk}{a.band_halfwidth_nm:g} nm" if a.band_halfwidth_nm else
+                f"centre{pmk}{a.window_fwhm:g} FWHM")
+
+    def report(self):
+        """The conversion, its own error and its warnings, on the console."""
+        c = self.conv
+        print(f"  power: {c.describe()}")
+        print(f"         P = F(line centre) x area / exposure; the error of F, "
+              f"{c.uncertainty()},\n         is a scale error common to all values: not in "
+              f"the error bars")
+        t0 = c.valid_for.get("exposure_ms")
+        if t0 and abs(self.t / t0 - 1) > 0.01:
+            print(f"         (made at {t0:g} ms; it assumes the counts grow in proportion "
+                  f"to the exposure)")
+        say_warnings(self.warnings)
+        if self.simulated:
+            print("  (simulated: the conversion is for the real setup, so these nW only "
+                  "rehearse the figures)")
+
+    def figure_note(self):
+        """Lines for a figure title: the conversion's error, and what differs."""
+        lines = [f"nW from {self.conv.run}: {self.conv.uncertainty(plot=True)}, a common "
+                 f"scale error (not in the error bars)"]
+        if self.warnings:
+            lines.append(f"differs from {self.conv.run}: "
+                         + ", ".join(w.split(";")[0] for w in self.warnings).replace("+-", "±"))
+        return lines
+
+    def record(self, path, what, **extra):
+        """<...>_power_conversion.json: which conversion made the nW, and how."""
+        d = {"what": what, "power_conversion": self.a.power_conversion,
+             "conversion": self.conv.summary(), "exposure_ms": self.t,
+             "window": self.window(), "warnings": self.warnings,
+             "simulated": self.simulated, **extra,
+             "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "code": code_version()}
+        path.write_text(json.dumps(d, indent=2, default=str))
+
+
+def outside_spans(x, bad, xlim):
+    """(x0, x1) around each run of points that have no power conversion:
+    half-way to the neighbouring points, or to the edge of the axis."""
+    x, bad = np.asarray(x, float), np.asarray(bad, bool)
+    K, spans, i = x.size, [], 0
+    first, last = xlim if K < 2 or x[-1] >= x[0] else xlim[::-1]
+    while i < K:
+        if not bad[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < K and bad[j + 1]:
+            j += 1
+        e0 = 0.5 * (x[i] + x[i - 1]) if i > 0 else first
+        e1 = 0.5 * (x[j] + x[j + 1]) if j < K - 1 else last
+        spans.append((min(e0, e1), max(e0, e1)))
+        i = j + 1
+    return spans
+
+
+# --------------------------------------------------------------------------- #
 # analysis
 # --------------------------------------------------------------------------- #
 
@@ -165,14 +332,14 @@ def ask_analyses():
 
 def band_window(wl, out, target, nominal_hw, a, search):
     """(lo, hi, centre, fwhm) of the peak near target, from the sample-OUT
-    spectrum. Without a clear peak there: the target and the line's nominal
-    width."""
+    spectrum: centre +- band_halfwidth_nm, or +- window_fwhm x its FWHM.
+    Without a clear peak there: the target +- the line's nominal width."""
     p = find_peak(wl, out, target - search, target + search)
     found = (p is not None and p["peak"] >= a.min_signal_counts
              and np.isfinite(p["fwhm_nm"]))
     centre = p["centre_nm"] if found else target
     fwhm = p["fwhm_nm"] if found else np.nan
-    hw = a.band_halfwidth_nm or (fwhm if found else nominal_hw)
+    hw = a.band_halfwidth_nm or (a.window_fwhm * fwhm if found else nominal_hw)
     return centre - hw, centre + hw, centre, fwhm
 
 
@@ -185,7 +352,8 @@ def search_radius(a, target, others):
 def load_meta(path: Path):
     path = Path(path)
     if path.is_dir():
-        found = sorted(path.glob("*_meta.json"))
+        found = sorted(p for p in path.glob("*_meta.json")      # not the macOS "._"
+                       if not p.name.startswith("._"))          # files on the SSD
         if len(found) != 1:
             raise SystemExit(f"{path}: expected one *_meta.json, found {len(found)}")
         path = found[0]
@@ -239,31 +407,82 @@ def analyse_single(meta_path: Path, a, kinds):
                                                 I["out"][:, 1])
     peaks["overlap"] = np.array(overlap, int)
     peaks["frames"] = np.full(len(cal_nm), n)
+    conv = load_conversion(a)
+    pw = Power(conv, meta, a) if conv else None
+    if pw:                                       # nW of every line, F at its centre
+        knw = pw.per_count(peaks["centre_nm"])
+        peaks["factor_W_per_count_per_ms"] = pw.factor(peaks["centre_nm"])
+        for s in ("in", "out"):
+            peaks[f"{s}_nW"], peaks[f"{s}_nW_{suf}"] = knw * I[s][:, 0], knw * I[s][:, 1]
+        if "subtract" in kinds:
+            peaks["subtract_nW"] = knw * peaks["subtract"]
+            peaks[f"subtract_nW_{suf}"] = knw * peaks[f"subtract_{suf}"]
+
+    def kind_text(k, i):
+        if pw and k == "subtract" and np.isfinite(knw[i]):
+            return f"{k} {pm(peaks['subtract_nW'][i], peaks[f'subtract_nW_{suf}'][i])} nW"
+        return f"{k} {pm(peaks[k][i], peaks[f'{k}_{suf}'][i])}"
 
     print(f"\n  errors: {error_note(a, n).replace(chr(177), '+-')}")
+    if pw:
+        pw.report()
     for i in range(len(cal_nm)):
         print(f"  {cal_nm[i]:.2f} nm: centre {win[i][2]:.2f} nm, FWHM {win[i][3]:.2f} nm, "
               f"window {win[i][0]:.2f}-{win[i][1]:.2f} nm"
               + ("   (windows overlap)" if overlap[i] else ""))
-        print(f"      in   {pm(*I['in'][i])}      out  {pm(*I['out'][i])}")
+        if pw and np.isfinite(knw[i]):
+            for s in ("in", "out"):
+                print(f"      {s:4s} {pm(peaks[f'{s}_nW'][i], peaks[f'{s}_nW_{suf}'][i])} nW"
+                      f"   from {pm(*I[s][i])} counts")
+        else:
+            print(f"      in   {pm(*I['in'][i])}      out  {pm(*I['out'][i])}"
+                  + ("   (counts)" if pw else ""))
+            if pw:
+                print(f"      no power conversion: the centre {win[i][2]:.2f} nm is outside "
+                      f"{conv.lo:.1f}-{conv.hi:.1f} nm")
         if kinds:
-            print("      " + "      ".join(f"{k} {pm(peaks[k][i], peaks[f'{k}_{suf}'][i])}"
-                                         for k in kinds))
+            print("      " + "      ".join(kind_text(k, i) for k in kinds))
     if any(overlap):
         print("  WARNING: the integration windows of some peaks overlap -- choose "
               "wavelengths further apart or set band_halfwidth_nm")
 
     write_csv(folder / f"{pre}_peaks.csv", peaks)
+    saved = [f"{pre}_peaks.csv"] + [f"{pre}_{k}.csv" for k in kinds]
+    nw = None
+    if pw:                                       # nW/nm of every pixel
+        scale, lam = pw.pixel_scale(wl, win)
+        nw = {"pw": pw, "scale": scale, "per_px": {},
+              "px": {s: (scale * px[s][0], scale * px[s][1]) for s in ("in", "out")}}
+        cols = {"wavelength_nm": wl, "pixel_width_nm": np.abs(np.gradient(wl)),
+                "factor_at_nm": lam, "factor_W_per_count_per_ms": pw.factor(lam)}
+        for s in ("in", "out"):
+            cols[f"{s}_nW_per_nm"], cols[f"{s}_nW_per_nm_{suf}"] = nw["px"][s]
+        write_csv(folder / f"{pre}_spectra_nW.csv", cols)
+        saved += [f"{pre}_spectra_nW.csv", f"{pre}_power_conversion.json"]
     per_px = {}
     for k in kinds:
         per_px[k] = analyse(k, px["in"][0], px["out"][0], a.min_signal_counts,
                             px["in"][1], px["out"][1])
-        write_csv(folder / f"{pre}_{k}.csv", {"wavelength_nm": wl, k: per_px[k][0],
-                                              f"{k}_{suf}": per_px[k][1]})
-    print(f"  saved: {pre}_peaks.csv" + "".join(f", {pre}_{k}.csv" for k in kinds))
+        cols = {"wavelength_nm": wl, k: per_px[k][0], f"{k}_{suf}": per_px[k][1]}
+        if nw and k == "subtract":
+            nw["per_px"][k] = (scale * per_px[k][0], scale * per_px[k][1])
+            cols[f"{k}_nW_per_nm"], cols[f"{k}_nW_per_nm_{suf}"] = nw["per_px"][k]
+        write_csv(folder / f"{pre}_{k}.csv", cols)
+    if pw:
+        what = [f"{pre}_peaks.csv: in_nW, out_nW"
+                + (", subtract_nW" if "subtract" in kinds else ""),
+                f"{pre}_spectra_nW.csv: in and out per pixel (nW/nm)"]
+        if "subtract" in kinds:
+            what.append(f"{pre}_subtract.csv: subtract_nW_per_nm")
+        if kinds:
+            what.append(f"{pre}_analysis.png")
+        pw.record(folder / f"{pre}_power_conversion.json", "; ".join(what),
+                  lines_outside_range_nm=[float(w[2]) for w, k in zip(win, knw)
+                                          if not np.isfinite(k)])
+    print(f"  saved: {', '.join(saved)}")
     if kinds:
         plot_single(a, folder / f"{pre}_analysis.png", meta, wl, px, per_px, win, peaks,
-                    kinds, n)
+                    kinds, n, nw)
 
 
 def scan_patterns(off, stat_off):
@@ -372,11 +591,49 @@ def analyse_scan(meta_path: Path, a, kinds):
         delta = {s: net[s, "both"].mean(axis=1) - net[s, "scan"].mean(axis=1)
                  - net[s, "stat"].mean(axis=1) for s in ("in", "out")}       # (K, P)
 
+    # ---- in nW: F at each peak's measured centre --------------------------- #
+    conv = load_conversion(a)
+    pw = Power(conv, meta, a) if conv else None
+    delta_nw = None
+    if pw:
+        res["factor_W_per_count_per_ms"] = pw.factor(res["centre_nm"])
+        per_count = [("", pw.per_count(res["centre_nm"]))]
+        if stat:
+            res["stat_factor_W_per_count_per_ms"] = pw.factor(res["stat_centre_nm"])
+            per_count.append(("stat_", pw.per_count(res["stat_centre_nm"])))
+        for p, knw in per_count:
+            for s in ("in", "out"):
+                res[f"{p}{s}_nW"] = knw * res[f"{p}{s}_counts"]
+                res[f"{p}{s}_nW_{suf}"] = knw * res[f"{p}{s}_counts_{suf}"]
+            if "subtract" in kinds:
+                res[f"{p}subtract_nW"] = knw * res[f"{p}subtract"]
+                res[f"{p}subtract_nW_{suf}"] = knw * res[f"{p}subtract_{suf}"]
+        if delta is not None:                    # nW/nm, each step with its own windows
+            scale = np.array([pw.pixel_scale(wl, (scan_win[k], stat_win[k]))[0]
+                              for k in range(K)])
+            delta_nw = {s: scale * delta[s] for s in ("in", "out")}
+
     # ---- report ----------------------------------------------------------- #
     shift = res["centre_nm"] - cal_nm
     good = np.isfinite(res["fwhm_nm"])
     print(f"\n  {K} steps, {cal_nm.min():.1f}-{cal_nm.max():.1f} nm; errors: "
           f"{error_note(a, n).replace(chr(177), '+-')}")
+    if pw:
+        pw.report()
+        bad = ~conv.inside(res["centre_nm"])
+        alone = " (alone)" if stat else ""
+        if (~bad).any():
+            print(f"  scanning peak{alone}: out {np.nanmin(res['out_nW']):.4g} to "
+                  f"{np.nanmax(res['out_nW']):.4g} nW, in {np.nanmin(res['in_nW']):.4g} to "
+                  f"{np.nanmax(res['in_nW']):.4g} nW")
+        if bad.any():
+            c = res["centre_nm"][bad]
+            print(f"  {int(bad.sum())} of {K} steps outside {conv.lo:.1f}-{conv.hi:.1f} nm "
+                  f"(centres {c.min():.1f}-{c.max():.1f} nm): no power conversion there "
+                  f"(NaN, hatched in the figure)")
+        if stat and not conv.inside(res["stat_centre_nm"]).any():
+            print(f"  the stationary peak ({np.nanmean(res['stat_centre_nm']):.1f} nm) is "
+                  f"outside it too: no nW for it")
     if good.any():
         print(f"  peak centres vs calibration: mean {np.mean(shift[good]):+.2f} nm, "
               f"worst {shift[good][np.argmax(np.abs(shift[good]))]:+.2f} nm")
@@ -390,9 +647,16 @@ def analyse_scan(meta_path: Path, a, kinds):
     for kind in kinds:
         v, e = res[kind], res[f"{kind}_{suf}"]
         if np.isfinite(v).any():
-            print(f"  {kind:10s}: {np.nanmin(v):.4g} to {np.nanmax(v):.4g}"
-                  + (f", typical error +- {np.nanmedian(e):.2g}" if np.isfinite(e).any()
-                     else ""))
+            txt = (f"  {kind:10s}: {np.nanmin(v):.4g} to {np.nanmax(v):.4g}"
+                   + (f", typical error +- {np.nanmedian(e):.2g}" if np.isfinite(e).any()
+                      else ""))
+            if pw and kind == "subtract" and np.isfinite(res["subtract_nW"]).any():
+                vn, en = res["subtract_nW"], res[f"subtract_nW_{suf}"]
+                txt = (f"  {kind:10s}: {np.nanmin(vn):.4g} to {np.nanmax(vn):.4g} nW"
+                       + (f", typical error +- {np.nanmedian(en):.2g} nW"
+                          if np.isfinite(en).any() else "")
+                       + f"   (counts {np.nanmin(v):.4g} to {np.nanmax(v):.4g})")
+            print(txt)
     if stat:
         report_interaction(res, cal_nm, n)
 
@@ -405,11 +669,31 @@ def analyse_scan(meta_path: Path, a, kinds):
             cols.update(zip(cols_names, delta[s]))
             write_csv(folder / f"{pre}_interaction_{s}.csv", cols)
             saved.append(f"{pre}_interaction_{s}.csv")
+        for s in (("in", "out") if delta_nw is not None else ()):
+            cols = {"wavelength_nm": wl}
+            cols.update(zip(cols_names, delta_nw[s]))
+            write_csv(folder / f"{pre}_interaction_{s}_nW_per_nm.csv", cols)
+            saved.append(f"{pre}_interaction_{s}_nW_per_nm.csv")
+    if pw:
+        bad = ~conv.inside(res["centre_nm"])
+        what = [f"{pre}_results.csv: in_nW, out_nW"
+                + (", subtract_nW" if "subtract" in kinds else "")
+                + (" and the same for the stationary peak (stat_...)" if stat else "")]
+        if delta_nw is not None:
+            what.append(f"{pre}_interaction_in_nW_per_nm.csv, "
+                        f"{pre}_interaction_out_nW_per_nm.csv: both - scan - stat per pixel")
+        what += [f"{pre}_analysis.png"] if kinds else []
+        what += [f"{pre}_interaction.png (the map)"] if stat else []
+        pw.record(folder / f"{pre}_power_conversion.json", "; ".join(what),
+                  steps_outside_range=[int(k) for k in np.flatnonzero(bad)],
+                  centres_outside_range_nm=[float(c) for c in res["centre_nm"][bad]])
+        saved.append(f"{pre}_power_conversion.json")
     print(f"  saved: {', '.join(saved)}")
     if kinds:
-        plot_scan(a, folder / f"{pre}_analysis.png", meta, res, kinds, stat, n)
+        plot_scan(a, folder / f"{pre}_analysis.png", meta, res, kinds, stat, n, pw)
     if stat:
-        plot_interaction(a, folder / f"{pre}_interaction.png", meta, res, wl, delta, stat, n)
+        plot_interaction(a, folder / f"{pre}_interaction.png", meta, res, wl, delta, stat, n,
+                         pw, delta_nw)
 
 
 def report_interaction(res, cal_nm, n):
@@ -447,15 +731,135 @@ def report_interaction(res, cal_nm, n):
 LABEL_BOX = dict(boxstyle="round,pad=0.3", fc="none", ec="0.6")     # see-through
 
 
-def legend_with_error(ax, e):
-    """Legend titled with the typical error bar (often smaller than the markers)."""
+def legend_with_error(ax, e, unit=""):
+    """Legend titled with the typical error bar (often smaller than the markers).
+    The hatched "no power conversion" goes last (matplotlib lists error bars
+    after the other artists)."""
     e = np.asarray(e, float)
-    title = (f"error bars: median \u00b1 {np.nanmedian(e):.2g}" if np.isfinite(e).any()
+    title = (f"error bars: median \u00b1 {np.nanmedian(e):.2g}{unit}" if np.isfinite(e).any()
              else None)
-    ax.legend(title=title, title_fontsize=12)
+    h, lab = ax.get_legend_handles_labels()
+    if NO_CONVERSION_LABEL in lab[:-1]:
+        i = lab.index(NO_CONVERSION_LABEL)
+        h.append(h.pop(i))
+        lab.append(lab.pop(i))
+        ax.legend(h, lab, title=title, title_fontsize=12)
+    else:
+        ax.legend(title=title, title_fontsize=12)
 
 
-def plot_single(a, path, meta, wl, px, per_px, win, peaks, kinds, n):
+NO_CONVERSION = dict(facecolor="none", edgecolor="0.65", hatch="//", lw=0, zorder=0)
+NO_CONVERSION_LABEL = "no power conversion"
+
+
+def full_xlim(x, margin=0.05):
+    """The x limits matplotlib gives these points: their range +- 5 %. Set
+    explicitly in nW, where NaN points would not count."""
+    lo, hi = float(np.nanmin(x)), float(np.nanmax(x))
+    d = (hi - lo) or 1.0
+    return lo - margin * d, hi + margin * d
+
+
+def shade_outside(axes, x, bad, xlim):
+    """Hatch where there is no power conversion (bad) on the nW axes, and fix
+    the x limits to all the points."""
+    for axx in axes:
+        for j, (x0, x1) in enumerate(outside_spans(x, bad, xlim)):
+            axx.axvspan(x0, x1, label=None if j else NO_CONVERSION_LABEL, **NO_CONVERSION)
+    axes[0].set_xlim(xlim)
+
+
+def label_box(ax, rows):
+    """See-through text box at the top left of the axes."""
+    return ax.text(0.01, 0.97, "\n".join(rows), transform=ax.transAxes, va="top",
+                   ha="left", fontsize=12, bbox=LABEL_BOX)
+
+
+def data_top(m, *curves):
+    """Highest finite value + error of (value, error) curves over the pixels m."""
+    v = np.concatenate([(y + e)[m] for y, e in curves])
+    v = v[np.isfinite(v)]
+    return float(v.max()) if v.size else np.nan
+
+
+def fit_below(ax, artists, ymax, pad=0.03):
+    """Raise the top of the y axis so the data (up to ymax) end below the
+    artists at the top of the axes (a label box, the legend)."""
+    fig = ax.figure
+    fig.canvas.draw()
+    r, inv = fig.canvas.get_renderer(), ax.transAxes.inverted()
+
+    def bottom(x):
+        patch = x.get_bbox_patch() if hasattr(x, "get_bbox_patch") else None
+        box = (patch or x).get_window_extent(r)
+        return inv.transform(box.get_points())[0, 1]
+
+    b = min(bottom(x) for x in artists if x is not None)
+    y0, y1 = ax.get_ylim()
+    if np.isfinite(ymax) and ymax > y0 and b - pad > 0.25:
+        ax.set_ylim(y0, max(y1, y0 + (ymax - y0) / (b - pad)))
+
+
+def _overlap(a, b):
+    """Do two (x0, y0, x1, y1) boxes overlap?"""
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def separate_labels(groups, gap_pt=3):
+    """In a panel where a value label would cover another label, or another
+    peak's marker and error bar, the labels are laid out again: each centred
+    on its own point, alternately above and below it (further out where that
+    is taken), inside the axes. Panels without an overlap are left as they are.
+    groups: (axes, labels, points); points = (wavelength, low, high) of each
+    label's marker and error bar in data units, or [] for labels without one.
+    Call it after the last layout change."""
+    if not any(len(labels) > 1 for _, labels, _ in groups):
+        return
+    fig = groups[0][0].figure
+    fig.canvas.draw()
+    r, pt = fig.canvas.get_renderer(), fig.dpi / 72              # pixels per point
+    gap = gap_pt * pt
+    for ax, labels, points in groups:
+        n = len(labels)
+        if n < 2:
+            continue
+        box = [np.array(a.get_bbox_patch().get_window_extent(r).extents) for a in labels]
+        anchor = ax.transData.transform([a.xy for a in labels])
+        reach, marks = np.zeros(n), []      # marker (radius 3.5 pt) and error bar
+        for i, (lam, lo, hi) in enumerate(points):
+            (x, y0), (_, y1) = ax.transData.transform([(lam, lo), (lam, hi)])
+            y = anchor[i][1]
+            reach[i] = max(y - min(y0, y1), max(y0, y1) - y, 3.5 * pt) + pt
+            marks.append((x - 6 * pt, y - reach[i], x + 6 * pt, y + reach[i]))
+        if not (any(_overlap(box[i], box[j]) for i in range(n) for j in range(i + 1, n))
+                or any(_overlap(box[i], marks[j]) for i in range(n)
+                       for j in range(len(marks)) if j != i)):
+            continue
+        (left, bottom), (right, top) = ax.get_window_extent(r).get_points()
+        taken = list(marks)                                      # (x0, y0, x1, y1)
+        for rank, i in enumerate(sorted(range(n), key=lambda j: anchor[j][0])):
+            (x, y), w, h = anchor[i], box[i][2] - box[i][0], box[i][3] - box[i][1]
+            pad = (h - labels[i].get_window_extent(r).height) / 2      # box around text
+            sides = (1, -1) if rank % 2 == 0 else (-1, 1)              # 1 = above
+            spots = [(s, reach[i] + gap + row * (h + gap)) for row in range(3) for s in sides]
+            for s, clear in spots:
+                y0 = y + clear if s > 0 else y - clear - h
+                b = np.array([x - w / 2, y0, x + w / 2, y0 + h])
+                if (b[0] >= left and b[2] <= right and b[1] >= bottom and b[3] <= top
+                        and not any(_overlap(b, t) for t in taken)):
+                    break
+            else:                                                # no room: as before
+                taken.append(box[i])
+                continue
+            taken.append(b)
+            labels[i].set_ha("center")
+            labels[i].set_va("bottom" if s > 0 else "top")
+            labels[i].xyann = (0, s * (clear + pad) / pt)
+
+
+def plot_single(a, path, meta, wl, px, per_px, win, peaks, kinds, n, nw=None):
+    """Per pixel: sample in and out, then each analysis; the integrated peaks
+    on top. nw (in nW): px and subtract in nW/nm, the integrated values in nW."""
     plt = get_plt(a.show_plots)
     if plt is None:
         return
@@ -466,41 +870,84 @@ def plot_single(a, path, meta, wl, px, per_px, win, peaks, kinds, n):
                            sharex=True, squeeze=False)
     ax = ax[:, 0]
     for s, label in (("out", "sample out"), ("in", "sample in")):
-        y, e = px[s]
+        y, e = (nw["px"] if nw else px)[s]
         line, = ax[0].plot(wl[m], y[m], label=label)
         ax[0].fill_between(wl[m], (y - e)[m], (y + e)[m], color=line.get_color(), alpha=0.3)
     for w in win:
         for x in ax:
             x.axvspan(w[0], w[1], color="0.88", zorder=0)
-    ax[0].set(ylabel="counts - background",
-              title=f"{meta['stamp']}: {', '.join(f'{c:.1f}' for c in meta['cal_nm'])} nm, "
-                    f"{meta['exposure_ms']:g} ms x {n} frames\n{error_note(a, n)}")
-    ax[0].legend()
+    title = (f"{meta['stamp']}: {', '.join(f'{c:.1f}' for c in meta['cal_nm'])} nm, "
+             f"{meta['exposure_ms']:g} ms x {n} frames\n{error_note(a, n)}")
+    if nw is None:
+        ax[0].set(ylabel="counts - background", title=title)
+        ax[0].legend()
+    else:
+        pw, xl = nw["pw"], full_xlim(wl[m])
+        ax[0].set(ylabel="power per nm (nW/nm)", title="\n".join([title] + pw.figure_note()))
+    groups = []                      # value labels of each panel, kept apart at the end
     for x, k in zip(ax[1:], kinds):
-        y, e = per_px[k]
+        in_nw = nw is not None and k == "subtract"
+        y, e = nw["per_px"][k] if in_nw else per_px[k]
         line, = x.plot(wl[m], y[m], lw=1, label="per pixel")
         x.fill_between(wl[m], (y - e)[m], (y + e)[m], color=line.get_color(), alpha=0.25)
         v, ev = np.asarray(peaks[k], float), np.asarray(peaks[f"{k}_{suf}"], float)
-        if k == "subtract":          # integrated counts are not on the per-pixel scale
-            for c, vi, ei in zip(peaks["centre_nm"], v, ev):
-                x.annotate(f"integrated\n{pm(vi, ei, plot=True)}",
-                           (c, 0.5 * np.interp(c, wl, y)), textcoords="offset points",
-                           xytext=(12, 0), va="center", fontsize=13, bbox=LABEL_BOX)
+        if in_nw:                    # the integrated nW go in a box (below)
+            pass
+        elif k == "subtract":        # integrated counts are not on the per-pixel scale
+            groups.append((x, [x.annotate(f"integrated\n{pm(vi, ei, plot=True)}",
+                                          (c, 0.5 * np.interp(c, wl, y)),
+                                          textcoords="offset points", xytext=(12, 0),
+                                          va="center", fontsize=13, bbox=LABEL_BOX)
+                               for c, vi, ei in zip(peaks["centre_nm"], v, ev)], []))
         else:
             x.errorbar(peaks["centre_nm"], v, yerr=ev, fmt="o", color="C3", ms=7,
                        capsize=5, elinewidth=1.5, label="integrated peak")
+            labels, points = [], []
             for c, vi, ei in zip(peaks["centre_nm"], v, ev):
                 if np.isfinite(vi):
-                    x.annotate(pm(vi, ei, plot=True), (c, vi), textcoords="offset points",
-                               xytext=(12, 10), fontsize=13, bbox=LABEL_BOX)
-        x.set(ylabel=LABELS[k])
-        x.legend(loc="best")
+                    labels.append(x.annotate(pm(vi, ei, plot=True), (c, vi),
+                                             textcoords="offset points", xytext=(12, 10),
+                                             fontsize=13, bbox=LABEL_BOX))
+                    ei = ei if np.isfinite(ei) else 0.0
+                    points.append((c, vi - ei, vi + ei))
+            groups.append((x, labels, points))
+        x.set(ylabel="in - out (nW/nm)" if in_nw else LABELS[k])
+        if not in_nw:
+            x.legend(loc="best")
     ax[-1].set(xlabel="wavelength (nm)")
+    if nw is not None:               # the integrated nW in a box above the spectra
+        nw_axes = [ax[0]] + [x for x, k in zip(ax[1:], kinds) if k == "subtract"]
+        shade_outside(nw_axes, wl[m], ~np.isfinite(nw["scale"][m]), xl)
+        for x in nw_axes:
+            x.legend(loc="upper right")
+        ax[0].set_xlim(xl)           # all pixels, also where they are NaN in nW
+        f = peaks["factor_W_per_count_per_ms"]
+        rows = [f"integrated over {pw.window(plot=True)}:"]
+        for i, c in enumerate(peaks["centre_nm"]):
+            rows.append(f"{c:.1f} nm:   in {pm(peaks['in_nW'][i], peaks[f'in_nW_{suf}'][i], True)}"
+                        f" nW,   out {pm(peaks['out_nW'][i], peaks[f'out_nW_{suf}'][i], True)} nW"
+                        if np.isfinite(f[i]) else f"{c:.1f} nm:   no power conversion")
+        tops = [(ax[0], label_box(ax[0], rows), data_top(m, *nw["px"].values()))]
+        for x, k in zip(ax[1:], kinds):
+            if k == "subtract":
+                rows = [f"in - out, integrated over {pw.window(plot=True)}:"]
+                rows += [f"{c:.1f} nm:   {pm(v, ev, True)} nW" if np.isfinite(v) else
+                         f"{c:.1f} nm:   no power conversion"
+                         for c, v, ev in zip(peaks["centre_nm"], peaks["subtract_nW"],
+                                             peaks[f"subtract_nW_{suf}"])]
+                tops.append((x, label_box(x, rows), data_top(m, nw["per_px"][k])))
+        for _ in range(2):           # the layout moves a little when the limits change
+            fig.tight_layout()
+            for x, box, ymax in tops:
+                fit_below(x, [box, x.get_legend()], ymax)
     fig.tight_layout()
+    separate_labels(groups)
     finish_figure(plt, fig, path, a.show_plots)
 
 
-def plot_scan(a, path, meta, res, kinds, stat, n):
+def plot_scan(a, path, meta, res, kinds, stat, n, pw=None):
+    """The integrated peaks against the scanning wavelength: in and out (in
+    nW with pw, else counts), then each analysis (subtract in nW with pw)."""
     plt = get_plt(a.show_plots)
     if plt is None:
         return
@@ -511,31 +958,44 @@ def plot_scan(a, path, meta, res, kinds, stat, n):
     ax = ax[:, 0]
     bars = dict(ms=4, capsize=3, elinewidth=1)
     alone = " (alone)" if stat else ""
-    ax[0].errorbar(x, res["out_counts"], yerr=res[f"out_counts_{suf}"], fmt="o-",
+    q, unit = ("nW", " nW") if pw else ("counts", "")           # in / out columns
+    ax[0].errorbar(x, res[f"out_{q}"], yerr=res[f"out_{q}_{suf}"], fmt="o-",
                    label=f"scanning peak{alone}, sample out", **bars)
-    ax[0].errorbar(x, res["in_counts"], yerr=res[f"in_counts_{suf}"], fmt="o-",
+    ax[0].errorbar(x, res[f"in_{q}"], yerr=res[f"in_{q}_{suf}"], fmt="o-",
                    label=f"scanning peak{alone}, sample in", **bars)
     if stat:
-        ax[0].errorbar(x, res["stat_out_counts"], yerr=res[f"stat_out_counts_{suf}"],
+        ax[0].errorbar(x, res[f"stat_out_{q}"], yerr=res[f"stat_out_{q}_{suf}"],
                        fmt="s--", label="stationary peak (alone), sample out", **bars)
-        ax[0].errorbar(x, res["stat_in_counts"], yerr=res[f"stat_in_counts_{suf}"],
+        ax[0].errorbar(x, res[f"stat_in_{q}"], yerr=res[f"stat_in_{q}_{suf}"],
                        fmt="s--", label="stationary peak (alone), sample in", **bars)
         for xx in ax:
             xx.axvline(stat["cal_nm"], color="0.6", ls=":", lw=1)
-    ax[0].set(ylabel="integrated counts",
-              title=f"{meta['stamp']}: scan, {meta['exposure_ms']:g} ms x {n} frames"
-                    + (f", stationary peak {stat['cal_nm']:.1f} nm" if stat else "")
-                    + f"\n{error_note(a, n)}")
-    legend_with_error(ax[0], res[f"out_counts_{suf}"])
-    for xx, k in zip(ax[1:], kinds):
-        xx.errorbar(x, res[k], yerr=res[f"{k}_{suf}"], fmt="o-",
+    title = (f"{meta['stamp']}: scan, {meta['exposure_ms']:g} ms x {n} frames"
+             + (f", stationary peak {stat['cal_nm']:.1f} nm" if stat else "")
+             + f"\n{error_note(a, n)}")
+    ax[0].set(ylabel="power (nW)" if pw else "integrated counts",
+              title="\n".join([title] + pw.figure_note()) if pw else title)
+    in_nw = [bool(pw) and k == "subtract" for k in kinds]       # panels in nW
+    if not pw:
+        legend_with_error(ax[0], res[f"out_{q}_{suf}"], unit)
+    for xx, k, w in zip(ax[1:], kinds, in_nw):
+        c = f"{k}_nW" if w else k
+        xx.errorbar(x, res[c], yerr=res[f"{c}_{suf}"], fmt="o-",
                     label=f"scanning peak{alone}", **bars)
         if stat:
-            xx.errorbar(x, res[f"stat_{k}"], yerr=res[f"stat_{k}_{suf}"], fmt="s--",
+            xx.errorbar(x, res[f"stat_{c}"], yerr=res[f"stat_{c}_{suf}"], fmt="s--",
                         label=f"stationary peak alone ({stat['cal_nm']:.1f} nm)", **bars)
-        legend_with_error(xx, res[f"{k}_{suf}"])
-        xx.set(ylabel=LABELS[k])
+        if not w:
+            legend_with_error(xx, res[f"{c}_{suf}"])
+        xx.set(ylabel="in - out (nW)" if w else LABELS[k])
     ax[-1].set(xlabel="scanning peak wavelength (nm)")
+    if pw:                           # hatch the steps without a conversion, then legends
+        xl = full_xlim(x)
+        nw_axes = [ax[0]] + [xx for xx, w in zip(ax[1:], in_nw) if w]
+        shade_outside(nw_axes, x, ~pw.conv.inside(res["centre_nm"]), xl)
+        for xx, c in zip(nw_axes, ["out_nW"] + ["subtract_nW"] * (len(nw_axes) - 1)):
+            legend_with_error(xx, res[f"{c}_{suf}"], unit)
+        ax[0].set_xlim(xl)           # every step, also where it is NaN in nW
     fig.tight_layout()
     finish_figure(plt, fig, path, a.show_plots)
 
@@ -549,19 +1009,25 @@ def cell_edges(c):
     return np.concatenate([[2 * c[0] - mid[0]], mid, [2 * c[-1] - mid[-1]]])
 
 
-def plot_interaction(a, path, meta, res, wl, delta, stat, n):
-    """Both wavelengths together vs the sum of each alone."""
+def plot_interaction(a, path, meta, res, wl, delta, stat, n, pw=None, delta_nw=None):
+    """Both wavelengths together vs the sum of each alone. With pw, the map is
+    in nW/nm (delta_nw); the excess and the extra absorbance are ratios."""
     plt = get_plt(a.show_plots)
     if plt is None:
         return
     suf = a.error
     x = res["cal_nm"]
+    notes = pw.figure_note() if pw else []     # nW: under the top title
     # the colorbar gets its own column, so the three panels keep the same width
-    # and the same wavelength sits at the same place in all of them
-    fig = plt.figure(figsize=(12, 13))
+    # and the same wavelength sits at the same place in all of them. Each note
+    # makes the figure one title line (14 pt) taller, so the panels keep their size.
+    grow = len(notes) * 1.2 * 14 / 72
+    h = 13 + grow
+    fig = plt.figure(figsize=(12, h))
     gs = fig.add_gridspec(3, 2, width_ratios=[1, 0.025], height_ratios=[1, 1, 1.3],
-                          wspace=0.03, hspace=0.42, left=0.1, right=0.92, top=0.93,
-                          bottom=0.05)
+                          wspace=0.03, hspace=0.42, left=0.1, right=0.92,
+                          top=1 - (0.91 + grow) / h if notes else 0.93,
+                          bottom=0.65 / h if notes else 0.05)
     ax = [fig.add_subplot(gs[0, 0])]
     ax += [fig.add_subplot(gs[i, 0], sharex=ax[0]) for i in (1, 2)]
     cax = fig.add_subplot(gs[2, 1])
@@ -571,8 +1037,8 @@ def plot_interaction(a, path, meta, res, wl, delta, stat, n):
                        fmt="o-", label=label, **bars)
     ax[0].axhline(0, color="k", lw=0.8)
     ax[0].set(ylabel="excess light (%)", xlabel="scanning peak wavelength (nm)",
-              title=f"{meta['stamp']}: both together vs each alone, stationary peak "
-                    f"{stat['cal_nm']:.1f} nm\n{error_note(a, n)}")
+              title="\n".join([f"{meta['stamp']}: both together vs each alone, stationary "
+                               f"peak {stat['cal_nm']:.1f} nm\n{error_note(a, n)}"] + notes))
     legend_with_error(ax[0], res[f"excess_in_pct_{suf}"])
     ax[1].errorbar(x, res["extra_absorbance"], yerr=res[f"extra_absorbance_{suf}"],
                    fmt="o-", color="C3", label="sample in, corrected by the control", **bars)
@@ -583,16 +1049,23 @@ def plot_interaction(a, path, meta, res, wl, delta, stat, n):
 
     lo, hi = meta["view_nm"]
     m = (wl >= lo) & (wl <= hi)
-    d = delta["in"][:, m]
-    lim = np.nanpercentile(np.abs(d), 99.5) or 1.0
-    im = ax[2].pcolormesh(cell_edges(x), cell_edges(wl[m]), d.T, cmap="RdBu_r",
+    if pw is None:
+        d, cmap = delta["in"][:, m], "RdBu_r"
+        lim = np.nanpercentile(np.abs(d), 99.5) or 1.0
+    else:                            # nW/nm; NaN (no conversion) drawn grey
+        d, cmap = delta_nw["in"][:, m], plt.get_cmap("RdBu_r").copy()
+        cmap.set_bad("0.85")
+        lim = np.nanpercentile(np.abs(d), 99.5) if np.isfinite(d).any() else np.nan
+        lim = lim if np.isfinite(lim) and lim > 0 else 1.0
+    im = ax[2].pcolormesh(cell_edges(x), cell_edges(wl[m]), d.T, cmap=cmap,
                           vmin=-lim, vmax=lim, shading="flat")
     ax[2].plot(x, x, color="0.4", lw=0.8, ls="--")
     ax[2].axhline(stat["cal_nm"], color="0.4", lw=0.8, ls="--")
-    fig.colorbar(im, cax=cax, label="both - scan - stat (counts)")
+    fig.colorbar(im, cax=cax, label=f"both - scan - stat ({'nW/nm' if pw else 'counts'})")
     ax[2].set(ylabel="spectrometer wavelength (nm)",
               xlabel="scanning peak wavelength (nm)",
-              title="per pixel, sample in (0 = no effect)")
+              title="per pixel, sample in (0 = no effect)"
+                    + ("; grey: no power conversion" if pw and np.isnan(d).any() else ""))
     for xx in ax:
         xx.axvline(stat["cal_nm"], color="0.6", ls=":", lw=1)
     finish_figure(plt, fig, path, a.show_plots)
@@ -647,7 +1120,8 @@ def common_meta(r, a, cal, kind, st, n):
             "exposure_ms": r.exposure_ms, "hw_average": r.hw_average, "frames": n,
             "background": a.background, "background_frames": a.background_frames,
             "view_nm": [cal.lo - 20, cal.hi + 20], "settings": vars(a),
-            "hardware": r.describe(), "notes": a.notes}
+            "hardware": r.describe(), "notes": a.notes,
+            "run_id": a.run, "code": code_version()}
 
 
 def single(r, a, cal, state, root):
@@ -865,7 +1339,7 @@ def build_parser(description=__doc__):
     g = ap.add_argument_group("measurement")
     g.add_argument("--calibration-file", default=None, dest="calibration_file",
                    help="dmd_calibration.csv (or its folder); null = the newest in "
-                        "<data_dir>/calibrations/")
+                        "<data root>/calibrations/")
     g.add_argument("--line-width-rows", type=int, default=20, dest="line_width_rows")
     g.add_argument("--exposure-ms", type=float_or_none, default=None, dest="exposure_ms",
                    help="offered at the first exposure prompt (then the last one used)")
@@ -880,13 +1354,25 @@ def build_parser(description=__doc__):
     g.add_argument("--scan-step-nm", type=float, default=5.0, dest="scan_step_nm")
     g.add_argument("--band-halfwidth-nm", type=float_or_none, default=None,
                    dest="band_halfwidth_nm",
-                   help="peaks are integrated over centre +- this; null = +- the FWHM")
+                   help="peaks are integrated over centre +- this; null = +- window_fwhm x "
+                        "the FWHM")
+    g.add_argument("--window-fwhm", type=float, default=1.5, dest="window_fwhm",
+                   help="peaks are integrated over centre +- this x their FWHM (when "
+                        "band_halfwidth_nm is null); 1.5 = as in the power conversion")
     g.add_argument("--search-nm", type=float, default=5.0, dest="search_nm",
                    help="a peak is looked for this far from its calibrated wavelength")
     g.add_argument("--min-signal-counts", type=float, default=100.0, dest="min_signal_counts",
                    help="in/out and absorbance only where sample-out has this much")
+    g.add_argument("--power-conversion", type=str_or_none, default=POWER_CONVERSION,
+                   dest="power_conversion",
+                   help="results in nW with this conversion: reanalyse_power.py's "
+                        "*_reanalysis_summary.json (or analyze_power.py's *_conversion.json), "
+                        "relative to the data root or absolute; null = counts")
     g.add_argument("--show-plots", type=str2bool, default=True, dest="show_plots")
     g.add_argument("--notes", default="")
+    g.add_argument("--run", default=None,
+                   help="run ID (e.g. WM-AD1): save in <data root>/WM-AD_series/WM-AD1/raw/; "
+                        "null = <data root>/unassigned/")
     return ap
 
 
@@ -904,19 +1390,29 @@ def main(argv=None) -> int:
 
     cal = Calibration(find_calibration(a, a.calibration_file))
     cal.check(a)
-    root = data_root(a)
+    root = run_dir(a, a.run) / "raw" if a.run else data_root(a) / "unassigned"
     print(f"\ncalibration: {cal.describe()}")
     print(f"data       : {root}")
+    conv = load_conversion(a)
+    print(f"power      : {conv.describe() if conv else 'counts'}"
+          + ("" if conv or a.power_conversion else "  (power_conversion is null)"))
+    if conv:
+        say_warnings(conv.check(a.line_width_rows, a.hw_average, a.background, cal.path,
+                                a.window_fwhm, a.band_halfwidth_nm), indent="             ")
     state = {"exposure_ms": a.exposure_ms, "frames": a.frames}
     with make_rig(a) as r:
         r.set_exposure(a.exposure_ms or 10.0)
         while True:
             try:
-                choice = ask_choice("\nMode: 1 = single measurement, 2 = scan, q = quit: ",
-                                    ("1", "2", "q"))
+                choice = ask_choice("\nMode: 1 = single measurement, 2 = scan, 3 = live view, "
+                                    "q = quit: ", ("1", "2", "3", "q"))
                 if choice == "q":
                     break
-                (single if choice == "1" else scan)(r, a, cal, state, root)
+                if choice == "3":
+                    from dmd_live import live          # the live window, dmd_live.py
+                    live(r, a, cal, state, root)
+                else:
+                    (single if choice == "1" else scan)(r, a, cal, state, root)
             except KeyboardInterrupt:
                 print("\n  stopped -- back to the menu (q quits)")
             except EOFError:

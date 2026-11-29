@@ -76,8 +76,10 @@ same broadband scatter reads differently at every setting, and a background read
 another wavelength would not cancel it. In simulation, a background read once at 597 nm
 would have put the power 20 % too high at 482 nm and 4 % too low at 712 nm.
 
-Output in `<data_dir>/power_characterization/<date>_<time>/` (`data_dir` null =
-`Desktop/DMD_data`, simulated runs under `…/simulated`), all prefixed with the date and time:
+Output in `<data_dir>/power_characterization/<date>_<time>/` (`data_dir` null = `data_root`
+in `local.json` at the general_lab root, as for the DMD scripts, see
+[`../DMD`](../DMD/README.md); simulated runs under `…/simulated`), all prefixed with the date
+and time:
 
 | file | contents |
 |---|---|
@@ -177,7 +179,7 @@ range `power_w` raises an error rather than extrapolate.
 
 | key | meaning |
 |---|---|
-| `calibration_file` | `null` = the newest in `<data_dir>/calibrations/`; a relative path is taken from `../DMD` |
+| `calibration_file` | `null` = the newest in `<data_dir>/calibrations/`; or a CSV (or its folder, or a folder name in `calibrations/`) |
 | `line_width_rows` | line width (narrower = narrower band, less light) |
 | `exposure_ms` | offered at the exposure prompt |
 | `frames` | spectra per step, offered at the prompt |

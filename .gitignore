@@ -29,3 +29,6 @@ env/
 .env
 .env.*
 credentials.json
+
+# This computer's data root for the DMD scripts (copy local.example.json)
+/local.json

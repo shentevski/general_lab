@@ -12,7 +12,9 @@ source → prism → spectrum on the DMD (lines pick bands) → prism (recombine
 |---|---|
 | `dmd_calibration.py` + `dmd_calibration.json` | steps one line across the DMD, finds each peak's centre wavelength → `dmd_calibration.csv` |
 | `dmd_measure.py` + `dmd_measure.json` | single measurements (1–3 wavelengths) and scans, sample in / out, analysis |
-| `dmd_common.py` | hardware, simulator, peak finder, calibration file |
+| `dmd_live.py` | the live view of `dmd_measure.py` (menu 3): the spectrum in real time, lines 1–3 switched on and off in the window, Save spectrum for the one on screen ([Live view](#live-view)) |
+| `dmd_common.py` | hardware, simulator, peak finder, calibration file, data root |
+| `power_conversion.py` | counts → nW: reads a WM‑AC conversion curve ([Power units](#power-units)) |
 | `dmd_diagnose.py` | troubleshooting: why IN ≠ OUT with nothing in the beam, and where the time goes |
 
 Hardware: [`dlp6500-hid`](https://github.com/shentevski/dlp6500-hid) (`import dlpc900_hid`), the
@@ -23,6 +25,24 @@ file and figure.
 
 Line positions are **offsets in mirror rows from the chip centre**, drawn with the `*_rows`
 patterns (exactly `width` rows at every offset), as in `toggle_dmd_patterns.py`.
+
+**Setup.** Copy `local.example.json` (at the general_lab root) to `local.json` next to it, and
+set `data_root` to the data folder on the SSD on this computer (Mac:
+`/Volumes/Extreme SSD/DMD_data`; Windows: e.g. `E:\DMD_data`). `local.json` is not in git;
+the environment variable `WM_DATA_ROOT` overrides it. The scripts run from any folder, e.g.
+`python DMD/dmd_measure.py`. Files go to the data root: calibrations in `calibrations/`,
+measurements in `unassigned/` (with `--run WM-AD1`: in `WM-AD_series/WM-AD1/raw/`),
+diagnostics in `unassigned/diagnostics/`. If the data root is not there (SSD unplugged), the
+scripts stop before measuring. Every `*_meta.json` records the git commit of general_lab
+(`code`), so commit before measuring.
+
+**Copies in wavelength_mixer_measurements.** The WM‑AC power scan and its analysis there use
+the same DMD code and settings: its `common/` folder has copies of `dmd_common.py`,
+`power_conversion.py` and `dmd_calibration.json`. Keep each pair identical: after changing one
+here, copy it there. A power scan refuses a calibration made with another `orientation`,
+`line_on` or DMD size, so a geometry that differs between the copies stops it instead of
+putting its lines at the wrong wavelengths. From 27 to 28 Nov 2026 these scripts were in that
+repository's `tools/`; measurements made then record it in `code`.
 
 ## Order of work
 
@@ -56,7 +76,7 @@ Recalibrate after anything moves: the prisms, the DMD, or the fibre.
    Positions more than `max_residual_nm` off the fit are dropped one at a time and the fit is
    redone. The fit must be monotonic, or the measurement script refuses it.
 
-Output in `<data_dir>/calibrations/<date>_<time>/`:
+Output in `<data root>/calibrations/<date>_<time>/`:
 
 | file | contents |
 |---|---|
@@ -88,7 +108,7 @@ last exposure and number of frames.
 **1 = single measurement.** Choose 1, 2 or 3 wavelengths, the exposure and the frames. Then
 **sample IN** → Enter → frames, and **sample OUT** → Enter → frames. If anything clipped, it
 offers to measure again with a shorter exposure. Lines that would overlap on the DMD are
-refused. Files go in `<data_dir>/single/` as `<date>_<time>_<n>wl_*`:
+refused. Files go in `<data root>/unassigned/single/` as `<date>_<time>_<n>wl_*`:
 - `sample_in.csv`, `sample_out.csv`: `wavelength_nm`, `net_counts` (mean of the frames −
   background), `net_std` (standard deviation of the frames, per pixel), `raw_counts`,
   `background_counts`;
@@ -110,7 +130,7 @@ runs with the sample IN, then the whole scan with it OUT, so the sample is moved
   peak's own transmission comes from the spectra where it is alone, so overlapping peaks
   in the spectrometer don't matter. See [Two wavelengths together](#two-wavelengths-together).
 
-Files go in `<data_dir>/scan/<date>_<time>_1peak/` (or `_2peak/`), all prefixed with the
+Files go in `<data root>/unassigned/scan/<date>_<time>_1peak/` (or `_2peak/`), all prefixed with the
 date and time:
 - `sample_in.csv`, `sample_out.csv`: mean of the frames − background, one column per step.
   In scan 2 there is one file per pattern: `sample_in_scan.csv`, `sample_in_both.csv`,
@@ -143,8 +163,108 @@ left out (NaN) where the sample‑out signal is below `min_signal_counts`.
 - **Scan:** on the counts integrated over the peak at every step (`<…>_results.csv`), against
   the wavelength, plus `<…>_analysis.png`.
 
-A peak is integrated over its centre ± `band_halfwidth_nm` (null: ± its FWHM). The centre is
-found in the sample‑OUT spectrum within `search_nm` of the calibrated wavelength.
+A peak is integrated over its centre ± `band_halfwidth_nm`, or, when that is null, over its
+centre ± `window_fwhm` × its FWHM (default 1.5, the window the power conversion was made
+with). The centre and the FWHM are found in the sample‑OUT spectrum within `search_nm` of the
+calibrated wavelength. With a power conversion (the default) in, out and in − out are also
+given in nW: see [Power units](#power-units).
+
+### Power units
+
+With a power conversion (the default), the analysis also gives the light in **nanowatts**
+(nW, 10⁻⁹ W). Every counts column is still written, and in / out and absorbance (ratios)
+don't change. The conversion is applied when the data are analysed, so `--analyze` redraws
+old measurements in nW too; the raw files and `meta.json` are never changed.
+
+**A line.** Its power is
+
+```
+P = F(λ) · A / t
+```
+
+| symbol | meaning |
+|---|---|
+| P | power of the line, in W (printed and plotted in nW) |
+| A | the line's counts: background‑subtracted counts summed over its window |
+| window | centre ± `window_fwhm` × FWHM, where FWHM is the line's full width at half maximum in the sample‑OUT spectrum |
+| t | exposure, in ms |
+| λ | the line's centre as the spectrometer measures it (not the calibrated wavelength) |
+| F(λ) | conversion factor, in W per (count/ms), from a WM‑AC power scan |
+
+F comes from WM‑AC3 (run 20261124_190405, in wavelength_mixer_measurements'
+`experiments/WM-AC_series`), where every line was measured with the spectrometer and with a
+power meter. ln F is fitted with two 4th‑order polynomials in λ, one
+for below and one for above 505.6 nm, blended into each other over about 2.6 nm
+(`reanalyse_power.py --join`). It matches the power meter to 1.31 % rms over WM‑AC3's 37
+used lines, and to about 3 % at 498–508 nm, where the two join. It covers 422.0–602.7 nm.
+Check: WM‑AC3's own spectra, put through this script's window and conversion, give the
+power‑meter readings with the same 1.31 % rms (mean +0.01 %).
+
+**A pixel** (the spectra in the figures), in nW/nm:
+
+```
+p = F(λ_F) · c / t / Δλ
+```
+
+| symbol | meaning |
+|---|---|
+| c | the pixel's background‑subtracted counts |
+| Δλ | the pixel's width, in nm |
+| λ_F | where F is taken: the line's centre for a pixel inside a line's window, else the pixel's own wavelength |
+
+So p × Δλ summed over a line's window is that line's P.
+
+**In nW:**
+- single: the sample‑in and sample‑out spectra and in − out per pixel (nW/nm); the
+  integrated in, out and in − out (nW), printed with the counts they come from;
+- scan: in, out and in − out against the scanning wavelength (nW), in scan 2 for the
+  stationary peak too, and the map both − scan − stat (nW/nm);
+- not in nW: in / out, absorbance, excess light, extra absorbance (ratios), the calibration
+  and `dmd_diagnose.py`.
+
+Added files and columns (errors end in `_std` or `_sem`, as `error`):
+
+| file | added |
+|---|---|
+| `_peaks.csv` (single) | `factor_W_per_count_per_ms` (F at the line's centre), `in_nW`, `out_nW`, `subtract_nW`, with errors |
+| `_spectra_nW.csv` (single) | per pixel: `wavelength_nm`, `pixel_width_nm` (Δλ), `factor_at_nm` (λ_F), `factor_W_per_count_per_ms`, `in_nW_per_nm`, `out_nW_per_nm`, with errors |
+| `_subtract.csv` (single) | `subtract_nW_per_nm`, with its error |
+| `_results.csv` (scan) | `factor_W_per_count_per_ms`, `in_nW`, `out_nW`, `subtract_nW`, with errors; in scan 2 the same with `stat_` for the stationary peak |
+| `_interaction_in_nW_per_nm.csv`, `_interaction_out_nW_per_nm.csv` (scan 2) | both − scan − stat per pixel, in nW/nm |
+| `_power_conversion.json` | which conversion was used, its summary, the exposure, the window and the warnings |
+
+**Errors.** The nW error bars are the frames' scatter, scaled by the same factor as the
+values. F's own error is not in them: it is a **scale error**, the same for every value at
+one wavelength (sample in and out alike, so it cancels in in / out). The figure titles and
+the console state it instead.
+
+**Outside 422.0–602.7 nm** there is no conversion: the nW columns are NaN, the figures hatch
+that range ("no power conversion"; grey in the scan‑2 map), and the console gives those lines
+in counts.
+
+**When it holds.** F holds for the setup WM‑AC3 measured. The script still converts, but
+warns (on the console, in the figure title as "differs from WM‑AC3: …", and in
+`_power_conversion.json`) when a measurement has:
+- `line_width_rows` other than 20, or `hw_average` other than 5;
+- `background` other than `dmd`: the shutter background leaves the DMD scatter and the room
+  light in the counts;
+- another window than centre ± 1.5 × FWHM (`window_fwhm`, or `band_halfwidth_nm` set). With
+  ± 1 × FWHM, WM‑AC3's own lines come out 5 % low on average (8.7 % rms);
+- a DMD calibration other than 20261124_185930 (WM‑AC3's). If the setup was realigned since
+  WM‑AC3, the conversion is no longer valid: do a new WM‑AC power scan.
+
+Another exposure gives no warning. F is per count/ms, so it assumes the counts grow in
+proportion to the exposure; WM‑AC3 was measured at 150 ms only, so that is untested, and the
+console notes it.
+
+**Back to counts:** set `"power_conversion": null` in `dmd_measure.json`, or add
+`--power-conversion null` for one run. With `"window_fwhm": 1` as well, the output is byte for
+byte what the script gave before the power units were added (checked on 20 single
+measurements and both kinds of scan), except 4 figures where value labels used to overlap and
+are now placed apart.
+
+**Another conversion:** set `power_conversion` to another `…_reanalysis_summary.json` from
+`reanalyse_power.py`, as a path relative to the data root or an absolute one.
 
 ### Two wavelengths together
 
@@ -184,9 +304,10 @@ Output:
 - **`<…>_interaction.png`:**
   - the excess light (IN and control);
   - the extra absorbance;
-  - a map of both − scan − stat per pixel (sample IN) against the scanning wavelength. With
-    no effect it is noise everywhere. An effect shows up as a feature on the scanning
-    peak's diagonal or on the stationary peak's horizontal line.
+  - a map of both − scan − stat per pixel (sample IN; in nW/nm with a power conversion)
+    against the scanning wavelength. With no effect it is noise everywhere. An effect
+    shows up as a feature on the scanning peak's diagonal or on the stationary peak's
+    horizontal line.
 
 Checked in simulation:
 - **No effect:** all steps within 3 standard errors (largest 2.3), chi2 per step 0.83.
@@ -231,7 +352,8 @@ python dmd_measure.py --analyze <path to …_meta.json, or a scan folder>
 
 `dmd_calibration.json`. The first block is **shared**: the measurement reads it from this
 file too, so the DMD geometry is set in one place (putting these keys in `dmd_measure.json`
-is refused).
+is refused). The WM‑AC power scan reads the same block from its copy in
+wavelength_mixer_measurements (`common/dmd_calibration.json`): keep the two the same.
 
 | key | meaning |
 |---|---|
@@ -244,7 +366,7 @@ is refused).
 | `full_scale_counts` | raw counts at saturation |
 | `background` | `dmd`: spectrum with the DMD blocking everything (removes dark, ambient light and DMD scatter); `shutter`: spectrometer shutter (dark only) |
 | `background_frames` | spectra averaged per background |
-| `data_dir` | `null` = `Desktop/DMD_data` (simulated runs: `…/simulated`) |
+| `data_dir` | `null` = `data_root` from `local.json` at the general_lab root (or `WM_DATA_ROOT`); simulated runs: `…/simulated` |
 | `offset_start`, `offset_stop`, `offset_step` | the calibration scan, in mirror rows from the centre |
 | `line_width_rows` | line width for the calibration |
 | `exposure_ms` | offered at the exposure prompt (Enter takes it) |
@@ -259,18 +381,92 @@ is refused).
 
 | key | meaning |
 |---|---|
-| `calibration_file` | `null` = the newest in `<data_dir>/calibrations/`; or a CSV (or its folder) |
+| `calibration_file` | `null` = the newest in `<data root>/calibrations/`; or a CSV (or its folder, or a folder name in `calibrations/`) |
 | `line_width_rows` | line width for measurements (narrower = narrower band, less light) |
 | `exposure_ms` | offered at the first exposure prompt; after that, the last one you used |
 | `frames` | offered at the first frames prompt; after that, the last one you used |
 | `error` | `std`: error bars = standard deviation of the frames; `sem`: standard error of the mean (+ background) |
 | `scan_start_nm`, `scan_stop_nm`, `scan_step_nm` | offered at the scan prompts (`null` = the calibrated range) |
-| `band_halfwidth_nm` | peaks are integrated over centre ± this; `null` = ± the FWHM |
+| `band_halfwidth_nm` | peaks are integrated over centre ± this (nm); `null` = ± `window_fwhm` × the FWHM. Set with a power conversion, it gives a warning |
+| `window_fwhm` | the window in FWHMs when `band_halfwidth_nm` is null; 1.5 = the window the power conversion was made with |
 | `search_nm` | how far from the calibrated wavelength a peak is looked for |
 | `min_signal_counts` | in/out and absorbance only where sample‑out has at least this |
+| `power_conversion` | counts → nW: a WM‑AC `…_reanalysis_summary.json`, relative to the data root or absolute; default WM‑AC3's joined curve; `null` = counts only. See [Power units](#power-units) |
 
 Any key can be overridden for one run on the command line, e.g. `--line-width-rows 10`.
 A misspelled key in a JSON is rejected with the list of valid keys.
+
+## Live view
+
+`python dmd_measure.py` → **3 = live view** shows the spectrometer spectrum in real time
+while you switch up to three DMD lines on and off. Use it for aligning and checking the
+setup; **Save spectrum** keeps the spectrum on screen (see below). The code is in
+`dmd_live.py`.
+
+1. Type the exposure in the terminal (Enter keeps the last one). The window opens.
+2. Type a wavelength in a line's box and press Enter (or click anywhere else).
+3. Check the line's box. The DMD shows exactly the checked lines: one box checked = one
+   line, two = two lines, three = three lines. With none checked, the DMD blocks everything.
+
+What the window shows:
+- **Spectrum:** raw counts (no background subtracted) against wavelength, over the
+  calibrated range ± 20 nm. The dashed grey line is `full_scale_counts`, where the detector
+  saturates. The title gives the exposure, `hw_average`, the spectra per second, and the
+  brightest pixel as % of full scale. It turns red and says CLIPPED when the spectrum clips.
+- **Markers:** each line on the DMD is marked by a dashed vertical line in its colour, at
+  its calibrated wavelength, with its number on top.
+- **One row per line:** the checkbox, a square in the line's colour, the wavelength box, and
+  the peak measured near the line: its centre, FWHM (full width at half maximum) and
+  brightest pixel. Centre and FWHM are taken after subtracting the dark level, estimated as
+  the 10th percentile of the spectrum. A peak with less than `min_signal_counts` above
+  that shows as "no peak here".
+- **"allowed:"** above the boxes: the wavelengths the boxes accept, i.e. the calibrated
+  range rounded inwards to 0.1 nm, and the calibration it comes from.
+- **"DMD now:"** what the DMD shows at this moment ("changing …" while a new pattern goes on).
+- Messages at the bottom.
+
+**Colours:** each line has the approximate colour of light of its wavelength (Dan Bruton's
+approximation; outside 380–780 nm, the colour at the nearer end). A line without a
+wavelength is grey.
+
+**Refused entries:** a wavelength outside the allowed range is refused. So is one that puts a
+checked line closer than `line_width_rows` mirror rows to another checked line, because the
+two lines would overlap on the DMD. The line stays where it was, the box turns red, and the
+message at the bottom says why. Checking a line that has no wavelength yet is refused too.
+
+**Save spectrum:** saves the spectrum on screen in `live/`, next to `single/` and `scan/`
+(`<data root>/unassigned/live/`, or the run's `raw/live/` with `--run`), as
+`<date>_<time>_live_*`:
+- `spectrum.csv`: `wavelength_nm`, `raw_counts` (every pixel, nothing subtracted);
+- `meta.json`: the settings, as in the other modes (exposure, `hw_average`, calibration,
+  hardware, code version), the time the spectrum was taken, and the three lines: checked or
+  not, wavelength, offset (mirror rows), calibrated wavelength, whether it was on the DMD,
+  and the peak measured there (centre, FWHM, brightest pixel; `null` when there is none);
+- `window.png`: a picture of the window.
+
+The file always holds a spectrum taken with the checked lines on the DMD. If you click while
+the DMD is still changing, the message says so and the next spectrum with those lines is
+saved; if you close the window first, nothing is saved (the terminal says so). With no line
+checked, you save the spectrum with the DMD blocking everything, i.e. the background. A
+second save in the same second gets `_2`. `--analyze` does not read these files: it is for
+single measurements and scans.
+
+**Zoom:** the y axis follows the data. Zooming or panning with the toolbar holds it still;
+Home (the house button) makes it follow again.
+
+**Ending:** Stop, `q`, or closing the window returns to the menu; so does Ctrl+C in the
+terminal. The lines and their wavelengths come back the next time you open the live view,
+until you quit the menu.
+
+**Speed:** at most 10 spectra per second. One spectrum takes the exposure × `hw_average`
+plus the spectrometer's own overhead; a pattern change adds the DMD upload and
+`dmd_settle_s`. While the window is open, one background thread makes every hardware call
+(DMD and spectrometer). The window only sends it requests, so it keeps responding while a
+spectrum is being taken. The newest request wins: clicks made while one spectrum is being
+taken become one pattern change.
+
+The live view needs a plot window: with `show_plots: false`, or where matplotlib cannot open
+a window, it says so and goes back to the menu.
 
 ## Troubleshooting: `dmd_diagnose.py`
 
@@ -300,7 +496,7 @@ from the bench, for example an empty holder clipping the beam.
 It also times every step (one spectrum, a DMD pattern change, the background) and works out
 what one IN + OUT takes. At short exposures most of the time is the spectrometer's
 per‑spectrum overhead and the two DMD pattern changes of the DMD background. Results are saved
-in `<data_dir>/diagnostics/<date>_<time>/`.
+in `<data root>/unassigned/diagnostics/<date>_<time>/`.
 
 ## Rehearsal
 

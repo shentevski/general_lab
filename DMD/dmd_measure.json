@@ -10,8 +10,11 @@
   "scan_step_nm": 5,
 
   "band_halfwidth_nm": null,
+  "window_fwhm": 1.5,
   "search_nm": 5,
   "min_signal_counts": 100,
+
+  "power_conversion": "WM-AC_series/WM-AC3/analysis/reanalysis_20261128_044637/20261124_190405_reanalysis_summary.json",
 
   "show_plots": true,
   "notes": ""
