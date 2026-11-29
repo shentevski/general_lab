@@ -13,8 +13,8 @@ source → prism → spectrum on the DMD (lines pick bands) → prism (recombine
 | `dmd_calibration.py` + `dmd_calibration.json` | steps one line across the DMD, finds each peak's centre wavelength → `dmd_calibration.csv` |
 | `dmd_measure.py` + `dmd_measure.json` | single measurements (1–3 wavelengths) and scans, sample in / out, analysis |
 | `dmd_live.py` | the live view of `dmd_measure.py` (menu 3): the spectrum in real time, lines 1–3 switched on and off in the window, Save spectrum for the one on screen ([Live view](#live-view)) |
-| `dmd_common.py` | hardware, simulator, peak finder, calibration file, data root |
-| `power_conversion.py` | counts → nW: reads a WM‑AC conversion curve ([Power units](#power-units)) |
+| `dmd_common.py` | hardware, simulator, peak finder, calibration file |
+| `power_conversion.py` + `WM-AC3_conversion/` | counts → nW, and the WM‑AC3 conversion it uses ([Power units](#power-units)) |
 | `dmd_diagnose.py` | troubleshooting: why IN ≠ OUT with nothing in the beam, and where the time goes |
 
 Hardware: [`dlp6500-hid`](https://github.com/shentevski/dlp6500-hid) (`import dlpc900_hid`), the
@@ -25,24 +25,6 @@ file and figure.
 
 Line positions are **offsets in mirror rows from the chip centre**, drawn with the `*_rows`
 patterns (exactly `width` rows at every offset), as in `toggle_dmd_patterns.py`.
-
-**Setup.** Copy `local.example.json` (at the general_lab root) to `local.json` next to it, and
-set `data_root` to the data folder on the SSD on this computer (Mac:
-`/Volumes/Extreme SSD/DMD_data`; Windows: e.g. `E:\DMD_data`). `local.json` is not in git;
-the environment variable `WM_DATA_ROOT` overrides it. The scripts run from any folder, e.g.
-`python DMD/dmd_measure.py`. Files go to the data root: calibrations in `calibrations/`,
-measurements in `unassigned/` (with `--run WM-AD1`: in `WM-AD_series/WM-AD1/raw/`),
-diagnostics in `unassigned/diagnostics/`. If the data root is not there (SSD unplugged), the
-scripts stop before measuring. Every `*_meta.json` records the git commit of general_lab
-(`code`), so commit before measuring.
-
-**Copies in wavelength_mixer_measurements.** The WM‑AC power scan and its analysis there use
-the same DMD code and settings: its `common/` folder has copies of `dmd_common.py`,
-`power_conversion.py` and `dmd_calibration.json`. Keep each pair identical: after changing one
-here, copy it there. A power scan refuses a calibration made with another `orientation`,
-`line_on` or DMD size, so a geometry that differs between the copies stops it instead of
-putting its lines at the wrong wavelengths. From 27 to 28 Nov 2026 these scripts were in that
-repository's `tools/`; measurements made then record it in `code`.
 
 ## Order of work
 
@@ -76,7 +58,7 @@ Recalibrate after anything moves: the prisms, the DMD, or the fibre.
    Positions more than `max_residual_nm` off the fit are dropped one at a time and the fit is
    redone. The fit must be monotonic, or the measurement script refuses it.
 
-Output in `<data root>/calibrations/<date>_<time>/`:
+Output in `<data_dir>/calibrations/<date>_<time>/`:
 
 | file | contents |
 |---|---|
@@ -108,7 +90,7 @@ last exposure and number of frames.
 **1 = single measurement.** Choose 1, 2 or 3 wavelengths, the exposure and the frames. Then
 **sample IN** → Enter → frames, and **sample OUT** → Enter → frames. If anything clipped, it
 offers to measure again with a shorter exposure. Lines that would overlap on the DMD are
-refused. Files go in `<data root>/unassigned/single/` as `<date>_<time>_<n>wl_*`:
+refused. Files go in `<data_dir>/single/` as `<date>_<time>_<n>wl_*`:
 - `sample_in.csv`, `sample_out.csv`: `wavelength_nm`, `net_counts` (mean of the frames −
   background), `net_std` (standard deviation of the frames, per pixel), `raw_counts`,
   `background_counts`;
@@ -130,7 +112,7 @@ runs with the sample IN, then the whole scan with it OUT, so the sample is moved
   peak's own transmission comes from the spectra where it is alone, so overlapping peaks
   in the spectrometer don't matter. See [Two wavelengths together](#two-wavelengths-together).
 
-Files go in `<data root>/unassigned/scan/<date>_<time>_1peak/` (or `_2peak/`), all prefixed with the
+Files go in `<data_dir>/scan/<date>_<time>_1peak/` (or `_2peak/`), all prefixed with the
 date and time:
 - `sample_in.csv`, `sample_out.csv`: mean of the frames − background, one column per step.
   In scan 2 there is one file per pattern: `sample_in_scan.csv`, `sample_in_both.csv`,
@@ -191,12 +173,13 @@ P = F(λ) · A / t
 | λ | the line's centre as the spectrometer measures it (not the calibrated wavelength) |
 | F(λ) | conversion factor, in W per (count/ms), from a WM‑AC power scan |
 
-F comes from WM‑AC3 (run 20261124_190405, in wavelength_mixer_measurements'
-`experiments/WM-AC_series`), where every line was measured with the spectrometer and with a
-power meter. ln F is fitted with two 4th‑order polynomials in λ, one
+F comes from WM‑AC3 (run 20261124_190405), where every line was measured with the
+spectrometer and with a power meter. ln F is fitted with two 4th‑order polynomials in λ, one
 for below and one for above 505.6 nm, blended into each other over about 2.6 nm
 (`reanalyse_power.py --join`). It matches the power meter to 1.31 % rms over WM‑AC3's 37
 used lines, and to about 3 % at 498–508 nm, where the two join. It covers 422.0–602.7 nm.
+A copy of it is in `WM-AC3_conversion/`, next to the scripts: the reanalysis summary and the
+run's meta (what WM‑AC3 was measured with), so nW work without the SSD.
 Check: WM‑AC3's own spectra, put through this script's window and conversion, give the
 power‑meter readings with the same 1.31 % rms (mean +0.01 %).
 
@@ -264,7 +247,7 @@ measurements and both kinds of scan), except 4 figures where value labels used t
 are now placed apart.
 
 **Another conversion:** set `power_conversion` to another `…_reanalysis_summary.json` from
-`reanalyse_power.py`, as a path relative to the data root or an absolute one.
+`reanalyse_power.py`, as a path relative to this folder or an absolute one.
 
 ### Two wavelengths together
 
@@ -352,8 +335,7 @@ python dmd_measure.py --analyze <path to …_meta.json, or a scan folder>
 
 `dmd_calibration.json`. The first block is **shared**: the measurement reads it from this
 file too, so the DMD geometry is set in one place (putting these keys in `dmd_measure.json`
-is refused). The WM‑AC power scan reads the same block from its copy in
-wavelength_mixer_measurements (`common/dmd_calibration.json`): keep the two the same.
+is refused).
 
 | key | meaning |
 |---|---|
@@ -366,7 +348,7 @@ wavelength_mixer_measurements (`common/dmd_calibration.json`): keep the two the 
 | `full_scale_counts` | raw counts at saturation |
 | `background` | `dmd`: spectrum with the DMD blocking everything (removes dark, ambient light and DMD scatter); `shutter`: spectrometer shutter (dark only) |
 | `background_frames` | spectra averaged per background |
-| `data_dir` | `null` = `data_root` from `local.json` at the general_lab root (or `WM_DATA_ROOT`); simulated runs: `…/simulated` |
+| `data_dir` | `null` = `Desktop/DMD_data` (simulated runs: `…/simulated`) |
 | `offset_start`, `offset_stop`, `offset_step` | the calibration scan, in mirror rows from the centre |
 | `line_width_rows` | line width for the calibration |
 | `exposure_ms` | offered at the exposure prompt (Enter takes it) |
@@ -381,7 +363,7 @@ wavelength_mixer_measurements (`common/dmd_calibration.json`): keep the two the 
 
 | key | meaning |
 |---|---|
-| `calibration_file` | `null` = the newest in `<data root>/calibrations/`; or a CSV (or its folder, or a folder name in `calibrations/`) |
+| `calibration_file` | `null` = the newest in `<data_dir>/calibrations/`; or a CSV (or its folder) |
 | `line_width_rows` | line width for measurements (narrower = narrower band, less light) |
 | `exposure_ms` | offered at the first exposure prompt; after that, the last one you used |
 | `frames` | offered at the first frames prompt; after that, the last one you used |
@@ -391,7 +373,7 @@ wavelength_mixer_measurements (`common/dmd_calibration.json`): keep the two the 
 | `window_fwhm` | the window in FWHMs when `band_halfwidth_nm` is null; 1.5 = the window the power conversion was made with |
 | `search_nm` | how far from the calibrated wavelength a peak is looked for |
 | `min_signal_counts` | in/out and absorbance only where sample‑out has at least this |
-| `power_conversion` | counts → nW: a WM‑AC `…_reanalysis_summary.json`, relative to the data root or absolute; default WM‑AC3's joined curve; `null` = counts only. See [Power units](#power-units) |
+| `power_conversion` | counts → nW: a WM‑AC `…_reanalysis_summary.json`, relative to this folder or absolute; default WM‑AC3's joined curve (the copy in `WM-AC3_conversion/`); `null` = counts only. See [Power units](#power-units) |
 
 Any key can be overridden for one run on the command line, e.g. `--line-width-rows 10`.
 A misspelled key in a JSON is rejected with the list of valid keys.
@@ -434,12 +416,11 @@ checked line closer than `line_width_rows` mirror rows to another checked line, 
 two lines would overlap on the DMD. The line stays where it was, the box turns red, and the
 message at the bottom says why. Checking a line that has no wavelength yet is refused too.
 
-**Save spectrum:** saves the spectrum on screen in `live/`, next to `single/` and `scan/`
-(`<data root>/unassigned/live/`, or the run's `raw/live/` with `--run`), as
-`<date>_<time>_live_*`:
+**Save spectrum:** saves the spectrum on screen in `<data_dir>/live/`, next to `single/` and
+`scan/`, as `<date>_<time>_live_*`:
 - `spectrum.csv`: `wavelength_nm`, `raw_counts` (every pixel, nothing subtracted);
 - `meta.json`: the settings, as in the other modes (exposure, `hw_average`, calibration,
-  hardware, code version), the time the spectrum was taken, and the three lines: checked or
+  hardware), the time the spectrum was taken, and the three lines: checked or
   not, wavelength, offset (mirror rows), calibrated wavelength, whether it was on the DMD,
   and the peak measured there (centre, FWHM, brightest pixel; `null` when there is none);
 - `window.png`: a picture of the window.
@@ -496,7 +477,7 @@ from the bench, for example an empty holder clipping the beam.
 It also times every step (one spectrum, a DMD pattern change, the background) and works out
 what one IN + OUT takes. At short exposures most of the time is the spectrometer's
 per‑spectrum overhead and the two DMD pattern changes of the DMD background. Results are saved
-in `<data root>/unassigned/diagnostics/<date>_<time>/`.
+in `<data_dir>/diagnostics/<date>_<time>/`.
 
 ## Rehearsal
 

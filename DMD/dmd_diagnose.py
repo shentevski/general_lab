@@ -25,7 +25,7 @@ numbers:
                    it (a change that stays)
 A number marked '<<' differs from 1 by more than 3 noise widths and more
 than 1 %. Every step is timed. Everything is saved in
-<data root>/unassigned/diagnostics/<date>_<time>/.
+<data_dir>/diagnostics/<date>_<time>/.
 
     python dmd_diagnose.py
     python dmd_diagnose.py --simulate        (rehearsal: no hardware)
@@ -39,16 +39,13 @@ from __future__ import annotations
 import json
 import sys
 import time
-from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-
-from dmd_common import (Calibration, ask_exposure, ask_float, data_root,  # noqa: E402
+from dmd_common import (HERE, Calibration, ask_exposure, ask_float, data_root,
                         fill_report, find_calibration, make_rig, new_folder,
                         parse_config, stamp)
-from dmd_measure import band_window, build_parser, measure_lines  # noqa: E402
+from dmd_measure import band_window, build_parser, measure_lines
 
 AFTER = 3          # spectra after the first one in D, B and C
 STEADY = 15        # spectra in A and A'
@@ -325,7 +322,7 @@ def main(argv=None) -> int:
         one = (n + nbg) * t_spec + n_dmd * t_dmd
         print(f"  -> {n:2d} frame(s): {one:5.1f} s per side, {2 * one:5.1f} s for IN + OUT")
 
-    folder = new_folder(data_root(a) / "unassigned" / "diagnostics", stamp())
+    folder = new_folder(data_root(a) / "diagnostics", stamp())
     np.savez_compressed(folder / "spectra.npz", wavelength_nm=wl, background=bg,
                         **{k: np.concatenate(v).astype(np.float32) for k, v in raw.items()})
     out = {"wavelength_nm": wl0, "offset_rows": off, "exposure_ms": ms,

@@ -16,8 +16,8 @@ wavelengths you type into line positions on the DMD.
 A menu (q quits):
   1  single measurement: 1, 2 or 3 wavelengths at once, an exposure and a
      number of frames, then sample IN -> frames, sample OUT -> frames.
-     Saved in <data root>/unassigned/single/ as <date>_<time>_<n>wl_*.
-  2  scan, saved in <data root>/unassigned/scan/<date>_<time>_<type>/:
+     Saved in <data_dir>/single/ as <date>_<time>_<n>wl_*.
+  2  scan, saved in <data_dir>/scan/<date>_<time>_<type>/:
      1  one peak stepped from start to stop: the whole scan with the sample
         IN, then the whole scan with it OUT;
      2  scanning + stationary peak: do the two wavelengths together do
@@ -72,15 +72,12 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-
-from dmd_common import code_version, run_dir                # noqa: E402
-from dmd_common import (Calibration, ask_choice, ask_exposure, ask_float,  # noqa: E402
+from dmd_common import (HERE, Calibration, ask_choice, ask_exposure, ask_float,
                         ask_int, clipped, data_root, fill_report, find_calibration,
                         find_peak, finish_figure, float_or_none, get_plt, hardware_args,
                         interp_background, make_rig, new_folder, parse_config,
                         read_csv, stamp, str2bool, write_csv)
-from power_conversion import Conversion                     # noqa: E402
+from power_conversion import Conversion
 
 SIDES = (("in", "Put the sample IN, then press Enter to measure..."),
          ("out", "Take the sample OUT, then press Enter to measure..."))
@@ -88,9 +85,9 @@ ANALYSES = {"1": "subtract", "2": "divide", "3": "absorbance"}
 LABELS = {"subtract": "in - out (counts)", "divide": "in / out",
           "absorbance": "-log10(in / out)"}
 # results in nW: the spectrometer -> power conversion of WM-AC3 (reanalyse_power.py
-# --gap 498 508 --join), relative to the data root; power_conversion null = counts
-POWER_CONVERSION = ("WM-AC_series/WM-AC3/analysis/reanalysis_20261128_044637/"
-                    "20261124_190405_reanalysis_summary.json")
+# --gap 498 508 --join), a copy in WM-AC3_conversion/ next to this script, relative to
+# this folder; power_conversion null = counts
+POWER_CONVERSION = "WM-AC3_conversion/20261124_190405_reanalysis_summary.json"
 
 
 # --------------------------------------------------------------------------- #
@@ -176,19 +173,16 @@ def str_or_none(s):
 
 def load_conversion(a):
     """The spectrometer -> power conversion named by power_conversion (relative
-    to the data root, or absolute), or None: results in counts. Also None,
+    to this folder, or absolute), or None: results in counts. Also None,
     with a warning, when the file is not there or not a conversion."""
     if not a.power_conversion:
         return None
     p = Path(a.power_conversion).expanduser()
+    p = p if p.is_absolute() else HERE / p
     try:
-        if not p.is_absolute():
-            p = data_root(a, real=True) / p
         if not p.is_file():
             raise ValueError(f"not found: {p}")
         return Conversion(p)
-    except SystemExit as e:                      # no data root (SSD unplugged?)
-        why = str(e)
     except KeyError as e:
         why = f"{p}: no {e} in it"
     except (OSError, ValueError) as e:
@@ -286,7 +280,7 @@ class Power:
              "conversion": self.conv.summary(), "exposure_ms": self.t,
              "window": self.window(), "warnings": self.warnings,
              "simulated": self.simulated, **extra,
-             "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "code": code_version()}
+             "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
         path.write_text(json.dumps(d, indent=2, default=str))
 
 
@@ -1120,8 +1114,7 @@ def common_meta(r, a, cal, kind, st, n):
             "exposure_ms": r.exposure_ms, "hw_average": r.hw_average, "frames": n,
             "background": a.background, "background_frames": a.background_frames,
             "view_nm": [cal.lo - 20, cal.hi + 20], "settings": vars(a),
-            "hardware": r.describe(), "notes": a.notes,
-            "run_id": a.run, "code": code_version()}
+            "hardware": r.describe(), "notes": a.notes}
 
 
 def single(r, a, cal, state, root):
@@ -1339,7 +1332,7 @@ def build_parser(description=__doc__):
     g = ap.add_argument_group("measurement")
     g.add_argument("--calibration-file", default=None, dest="calibration_file",
                    help="dmd_calibration.csv (or its folder); null = the newest in "
-                        "<data root>/calibrations/")
+                        "<data_dir>/calibrations/")
     g.add_argument("--line-width-rows", type=int, default=20, dest="line_width_rows")
     g.add_argument("--exposure-ms", type=float_or_none, default=None, dest="exposure_ms",
                    help="offered at the first exposure prompt (then the last one used)")
@@ -1367,12 +1360,9 @@ def build_parser(description=__doc__):
                    dest="power_conversion",
                    help="results in nW with this conversion: reanalyse_power.py's "
                         "*_reanalysis_summary.json (or analyze_power.py's *_conversion.json), "
-                        "relative to the data root or absolute; null = counts")
+                        "relative to this folder or absolute; null = counts")
     g.add_argument("--show-plots", type=str2bool, default=True, dest="show_plots")
     g.add_argument("--notes", default="")
-    g.add_argument("--run", default=None,
-                   help="run ID (e.g. WM-AD1): save in <data root>/WM-AD_series/WM-AD1/raw/; "
-                        "null = <data root>/unassigned/")
     return ap
 
 
@@ -1390,7 +1380,7 @@ def main(argv=None) -> int:
 
     cal = Calibration(find_calibration(a, a.calibration_file))
     cal.check(a)
-    root = run_dir(a, a.run) / "raw" if a.run else data_root(a) / "unassigned"
+    root = data_root(a)
     print(f"\ncalibration: {cal.describe()}")
     print(f"data       : {root}")
     conv = load_conversion(a)

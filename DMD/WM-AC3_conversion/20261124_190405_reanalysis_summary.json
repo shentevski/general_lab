@@ -1,0 +1,72 @@
+{
+  "what": "power_W = factor(wavelength_nm) x area_counts / exposure_ms; factor = exp(sum(coef_ln[i] * x**i)), x = (wl - centre_nm) / halfwidth_nm; joined: ln factor = (1 - S) sum(coef_ln_below[i] x**i) + S sum(coef_ln_above[i] x**i), S = (1 + tanh((wl - switch_nm) / (2 switch_width_nm))) / 2",
+  "run": "/sessions/rcw-01e5yl3ciamzrqpp1jejbgf5/mnt/DMD_data/WM-AC_series/WM-AC3",
+  "run_id": null,
+  "stamp": "20261124_190405",
+  "background_references_left_out": [
+    0
+  ],
+  "gap_nm": [
+    498.0,
+    508.0
+  ],
+  "join": true,
+  "fits": {
+    "joined": {
+      "model": "joined",
+      "order": 4,
+      "centre_nm": 510.99248581386763,
+      "halfwidth_nm": 90.37879947730593,
+      "switch_nm": 505.6000000000017,
+      "switch_width_nm": 2.5674145418923873,
+      "coef_ln_below": [
+        -27.936590289587993,
+        9.517279188912442,
+        38.12265396262613,
+        52.68069209239678,
+        23.601004068814717
+      ],
+      "coef_ln_above": [
+        -27.290595574107684,
+        -1.6950264897852303,
+        3.6502983781331126,
+        -7.117743845370855,
+        3.981193183567406
+      ],
+      "range_nm": [
+        421.97632402247626,
+        602.7339229770881
+      ],
+      "rms_pct": 1.308066645868727,
+      "steps": 37,
+      "rms_below_pct": 1.4852940374103765,
+      "rms_above_pct": 1.1783973593220793,
+      "resid_in_gap_pct": {
+        "501.9": 0.7560700907338846,
+        "506.0": -1.027334675462921
+      },
+      "leave_one_out_pct": {
+        "497.2": -0.09546431202445138,
+        "501.9": 1.428829769068618,
+        "506.0": -2.7755344684750827,
+        "509.0": 2.826082452089196
+      }
+    }
+  },
+  "settings": {
+    "fit_order": 4,
+    "join": true,
+    "bright_fraction": 0.5,
+    "band_halfwidth_nm": null,
+    "window_fwhm": 1.5,
+    "search_nm": 5.0,
+    "min_signal_counts": 300.0,
+    "min_power_snr": 10.0
+  },
+  "code": {
+    "repo": "wavelength_mixer_measurements",
+    "commit": "3b9be5de02023dd93a65c59792a554bccea2e1a1",
+    "uncommitted_changes": true
+  },
+  "created": "2026-11-28T04:46:37"
+}

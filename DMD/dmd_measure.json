@@ -14,7 +14,7 @@
   "search_nm": 5,
   "min_signal_counts": 100,
 
-  "power_conversion": "WM-AC_series/WM-AC3/analysis/reanalysis_20261128_044637/20261124_190405_reanalysis_summary.json",
+  "power_conversion": "WM-AC3_conversion/20261124_190405_reanalysis_summary.json",
 
   "show_plots": true,
   "notes": ""

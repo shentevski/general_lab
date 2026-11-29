@@ -1,15 +1,9 @@
-"""Spectrometer counts -> optical power of a line, from the conversion curves
-the WM-AC power characterization fits (wavelength_mixer_measurements:
-analyze_power.py writes <stamp>_conversion.json, reanalyse_power.py writes
-<stamp>_reanalysis_summary.json).
+"""Spectrometer counts -> optical power of a line, for dmd_measure.py's
+results in nW. It reads the conversion curves the WM-AC power scans fit
+(wavelength_mixer_measurements: analyze_power.py writes <stamp>_conversion.json,
+reanalyse_power.py writes <stamp>_reanalysis_summary.json).
 
     P = F(lambda) x A / t        (Conversion says what each symbol is)
-
-dmd_measure.py uses Conversion for its results in nW; reanalyse_power.py fits
-the curves with joined_design and evaluates them with eval_fit.
-
-The same file is in general_lab (DMD/) and in wavelength_mixer_measurements
-(common/): keep the two identical.
 """
 
 from __future__ import annotations

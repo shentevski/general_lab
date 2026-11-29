@@ -24,8 +24,8 @@ above the boxes, and only if its line does not overlap another checked line on
 the DMD (closer than line_width_rows mirror rows). A rejected entry leaves the
 line where it was; the box turns red and the reason is shown at the bottom.
 
-Save spectrum writes the spectrum on screen to <data>/live/ (the data folder
-of the menu: unassigned/, or the run's raw/), as <date>_<time>_live_*:
+Save spectrum writes the spectrum on screen to <data_dir>/live/ (the data
+folder of dmd_measure.py: Desktop/DMD_data, or data_dir), as <date>_<time>_live_*:
 spectrum.csv (wavelength_nm, raw_counts), meta.json (the settings, the three
 lines, the peaks measured) and window.png (a picture of the window). If the
 DMD is still changing to the checked lines, it saves the first spectrum taken
@@ -61,11 +61,9 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-
-from dmd_common import (ask_exposure, clipped, find_peak, get_plt, stamp,  # noqa: E402
+from dmd_common import (ask_exposure, clipped, find_peak, get_plt, stamp,
                         write_csv)
-from dmd_measure import common_meta, lines_overlap, view_mask       # noqa: E402
+from dmd_measure import common_meta, lines_overlap, view_mask
 
 N_LINES = 3
 REDRAW_MS = 100              # the window shows the newest spectrum this often
@@ -225,7 +223,7 @@ class LiveView:
         self.drawn = 0                            # number of the spectrum on screen
         self.on_screen = None                     # that spectrum: the worker's `latest`
         self._save_pending = False                # Save clicked while the DMD was changing
-        # what every save repeats (settings, hardware, code version): taken once,
+        # what every save repeats (settings, hardware): taken once,
         # now, before the worker starts -- r.describe() may ask the spectrometer
         self._meta = (None if self.root is None else
                       common_meta(r, a, cal, "dmd_live", None, 1))

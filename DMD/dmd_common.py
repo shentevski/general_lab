@@ -13,15 +13,6 @@ calibration file.
 Line positions are OFFSETS in mirror rows from the chip centre, drawn with the
 *_rows patterns of dlpc900_hid (exactly `width` rows at every offset), the same
 as in toggle_dmd_patterns.py.
-
-Data go to the data root on the SSD (data_root in local.json at the repository
-root, or the WM_DATA_ROOT environment variable, or data_dir): DMD calibrations
-in calibrations/<date>_<time>/, and one folder per run,
-<series>_series/<run>/raw/ (e.g. WM-AC_series/WM-AC4/raw/).
-
-The same file is in general_lab (DMD/, with the DMD tools) and in
-wavelength_mixer_measurements (common/, for the WM experiment scripts): keep
-the two identical.
 """
 
 from __future__ import annotations
@@ -30,17 +21,12 @@ import argparse
 import csv
 import json
 import math
-import os
-import re
-import subprocess
 import time
 from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent          # the folder of this file
-REPO = HERE.parent                              # the repository root
-LOCAL_JSON = REPO / "local.json"                # this computer's data_root (not in git)
+HERE = Path(__file__).resolve().parent
 
 
 def str2bool(s):
@@ -85,9 +71,9 @@ def hardware_args(ap):
     g.add_argument("--background-frames", type=int, default=3, dest="background_frames",
                    help="spectra averaged per background")
     g.add_argument("--data-dir", default=None, dest="data_dir",
-                   help="data root; null = data_root in local.json (or WM_DATA_ROOT)")
+                   help="where data is saved; null = Desktop/DMD_data")
     g.add_argument("--simulate", action="store_true",
-                   help="rehearse without hardware (saves under <data root>/simulated)")
+                   help="rehearse without hardware (saves under <data_dir>/simulated)")
 
 
 def _dests(add):
@@ -153,74 +139,11 @@ def parse_config(ap, argv, own_cfg: Path, hardware_cfg: Path | None = None):
     return ap.parse_args(argv)
 
 
-def data_root(a, real=False) -> Path:
-    """The data root on the SSD: data_dir (settings or --data-dir), else the
-    WM_DATA_ROOT environment variable, else data_root in local.json at the
-    repository root. It has to exist: with the SSD unplugged the script stops
-    instead of saving somewhere else. Simulated runs go to a subfolder so a
-    rehearsal calibration is never picked up by a real measurement; real=True
-    gives the data root itself, for files that simulated runs read too (the
-    power conversion)."""
-    src = a.data_dir or os.environ.get("WM_DATA_ROOT")
-    if not src and LOCAL_JSON.is_file():
-        src = _read_json(LOCAL_JSON).get("data_root")
-    if not src:
-        raise SystemExit(f"no data root set: copy local.example.json to {LOCAL_JSON} and "
-                         f"put the SSD folder in data_root (or set WM_DATA_ROOT)")
-    root = Path(src).expanduser()
-    if not root.is_dir():
-        raise SystemExit(f"data root not found: {root} -- is the SSD plugged in?")
-    return root / "simulated" if a.simulate and not real else root
-
-
-RUN_ID = re.compile(r"^(WM-[A-Z]+)(\d+)$")       # e.g. WM-AC4: series WM-AC, run 4
-
-
-def series_of(run_id: str) -> str:
-    m = RUN_ID.match(str(run_id))
-    if not m:
-        raise SystemExit(f"run ID {run_id!r}: expected the series and a number, e.g. WM-AC4")
-    return m.group(1)
-
-
-def run_dir(a, run_id: str) -> Path:
-    """<data root>/<series>_series/<run>, e.g. .../WM-AC_series/WM-AC4. The
-    instruments' files go in its raw/, the analysis results in its analysis/."""
-    return data_root(a) / f"{series_of(run_id)}_series" / run_id
-
-
-def next_run_id(a, series: str) -> str:
-    """The next free run ID of a series (WM-AC4 after WM-AC3)."""
-    nums = [int(m.group(2)) for p in (data_root(a) / f"{series}_series").glob(f"{series}*")
-            if (m := RUN_ID.match(p.name)) and m.group(1) == series]
-    return f"{series}{max(nums, default=0) + 1}"
-
-
-def ask_run_id(a, series: str, given=None) -> str:
-    """The run ID from --run, or asked for (Enter = the next free one)."""
-    if given:
-        series_of(given)
-        return given
-    default = next_run_id(a, series)
-    while True:
-        txt = input(f"Run ID [Enter = {default}]: ").strip() or default
-        if RUN_ID.match(txt):
-            return txt
-        print("  the series and a number, please, e.g. WM-AC4")
-
-
-def code_version() -> dict:
-    """The git commit of this repository and whether it had uncommitted
-    changes, saved with every run so it can be redone with the same code."""
-    def git(*args):
-        return subprocess.run(["git", "--no-optional-locks", "-C", str(REPO), *args],
-                              capture_output=True, text=True, timeout=10).stdout.strip()
-    try:
-        commit = git("rev-parse", "HEAD") or None
-        dirty = bool(git("status", "--porcelain", "--untracked-files=no")) if commit else None
-    except (OSError, subprocess.SubprocessError):
-        commit = dirty = None
-    return {"repo": REPO.name, "commit": commit, "uncommitted_changes": dirty}
+def data_root(a) -> Path:
+    """Desktop/DMD_data (or data_dir); simulated runs go to a subfolder so a
+    rehearsal calibration is never picked up by a real measurement."""
+    root = Path(a.data_dir).expanduser() if a.data_dir else Path.home() / "Desktop" / "DMD_data"
+    return root / "simulated" if a.simulate else root
 
 
 def stamp() -> str:
@@ -735,12 +658,10 @@ class Calibration:
 
 
 def find_calibration(a, explicit=None) -> Path:
-    """calibration_file, or the newest one in <data root>/calibrations/."""
+    """calibration_file, or the newest one in <data_dir>/calibrations/."""
     if explicit:
         p = Path(explicit).expanduser()
-        if not p.is_absolute():                       # a folder name in calibrations/
-            in_root = data_root(a) / "calibrations" / p
-            p = in_root if in_root.exists() else Path.cwd() / p
+        p = p if p.is_absolute() else HERE / p
         if p.is_dir():
             p = p / CAL_NAME
         if not p.is_file():
@@ -749,8 +670,8 @@ def find_calibration(a, explicit=None) -> Path:
     root = data_root(a) / "calibrations"
     found = sorted(root.glob(f"*/{CAL_NAME}"))
     if not found:
-        raise SystemExit(f"no calibration in {root} -- run dmd_calibration.py "
-                         f"(general_lab, DMD/) first (or set calibration_file)")
+        raise SystemExit(f"no calibration in {root} -- run dmd_calibration.py first "
+                         f"(or set calibration_file)")
     return found[-1]
 
 

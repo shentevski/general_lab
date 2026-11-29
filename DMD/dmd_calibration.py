@@ -33,7 +33,7 @@ Before the scan:
 A background is taken before and after the scan (the DMD blocking everything,
 or the spectrometer shutter: `background`) and interpolated in time.
 
-Output, in <data root>/calibrations/<date>_<time>/:
+Output, in <data_dir>/calibrations/<date>_<time>/:
   dmd_calibration.csv     offset_rows -> wavelength_nm, used by dmd_measure.py
                           (it takes the newest calibration automatically)
   calibration_spectra.csv every background-subtracted spectrum, one column per offset
@@ -54,14 +54,12 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-
-from dmd_common import (CAL_NAME, CAL_RUN, ask_exposure, clipped, data_root,  # noqa: E402
+from dmd_common import (CAL_NAME, CAL_RUN, HERE, ask_exposure, clipped, data_root,
                         fill_report, find_peak, finish_figure, float_or_none, get_plt,
                         hardware_args, int_or_none, interp_background, make_rig,
                         new_folder, offset_limits, parse_config, read_csv, stamp, str2bool,
                         write_csv)
-from dmd_common import _erf, code_version                  # noqa: E402
+from dmd_common import _erf
 
 
 def check_exposure(r, a, band):
@@ -507,8 +505,7 @@ def analyse_and_save(a, offsets, wl_px, raw, net, bgs, hardware, truth, parent, 
                 "order": a.fit_order,
                 "coef_low_to_high": [float(c) for c in P.convert().coef],
                 "note": "wavelength_nm = sum(coef[i] * offset**i)"},
-            "background_times_s": [t_b0, t_b1], "notes": a.notes, "code": code_version(),
-            **(extra or {})}
+            "background_times_s": [t_b0, t_b1], "notes": a.notes, **(extra or {})}
     (run / CAL_RUN).write_text(json.dumps(meta, indent=2, default=str))
     print(f"\nsaved: {run / CAL_NAME}")
     if write_spectra:

@@ -1,0 +1,73 @@
+{
+  "kind": "dmd_power_characterization",
+  "stamp": "20261124_190405",
+  "created": "2026-11-24T19:07:28",
+  "calibration_file": "C:\\Users\\naumeshe\\Desktop\\DMD_data\\calibrations\\20261124_185930\\dmd_calibration.csv",
+  "line_width_rows": 20,
+  "exposure_ms": 150.0,
+  "hw_average": 5,
+  "frames": 5,
+  "background": "dmd",
+  "background_frames": 3,
+  "reference_every": 10,
+  "pm_reference_nm": 504.81704750000006,
+  "view_nm": [
+    387.2828,
+    625.4974
+  ],
+  "passes_done": [
+    "spectrometer",
+    "power_meter"
+  ],
+  "files": {
+    "meta": "20261124_190405_meta.json",
+    "steps": "20261124_190405_steps.csv",
+    "spectra": "20261124_190405_spectra.csv",
+    "spectrometer": "20261124_190405_spectrometer.npz",
+    "power_meter": "20261124_190405_power_meter.npz"
+  },
+  "hardware": {
+    "backend": "hardware",
+    "dmd": "DLP6500",
+    "spectrometer": "CCT10-M01229279",
+    "exposure_ms": 150.0,
+    "hw_average": 5,
+    "power_meter": "PM100D S/N P0044867, firmware 2.8.1",
+    "pm_sensor": "S130VC (photodiode, S/N 240423104)",
+    "pm_average_count": 100,
+    "pm_range_w": "auto"
+  },
+  "settings": {
+    "dmd_width": 1920,
+    "dmd_height": 1080,
+    "orientation": 90,
+    "line_on": false,
+    "dmd_settle_s": 0.3,
+    "spectrometer_id": null,
+    "hw_average": 5,
+    "full_scale_counts": 65535,
+    "background": "dmd",
+    "background_frames": 3,
+    "data_dir": null,
+    "simulate": false,
+    "calibration_file": null,
+    "line_width_rows": 20,
+    "exposure_ms": null,
+    "frames": 5,
+    "scan_start_nm": null,
+    "scan_stop_nm": null,
+    "scan_step_nm": 5,
+    "reference_every": 10,
+    "pm_serial": null,
+    "pm_average_count": 100,
+    "pm_readings": 5,
+    "pm_discard": 1,
+    "pm_settle_s": 0.2,
+    "pm_range_w": null,
+    "zero_pm": true,
+    "notes": "",
+    "config": "C:\\Users\\naumeshe\\general_lab\\DMD_power_characterization\\power_scan.json",
+    "hardware_config": "C:\\Users\\naumeshe\\general_lab\\DMD\\dmd_calibration.json"
+  },
+  "notes": ""
+}
