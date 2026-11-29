@@ -251,13 +251,15 @@ class LiveView:
         ax.set(xlabel="wavelength (nm)", ylabel="raw counts")
         ax.set_title("waiting for the first spectrum ...")
         self.trace, = ax.plot([], [], color="0.1", lw=1.0, zorder=3)
-        ax.axhline(a.full_scale_counts, color="0.5", ls="--", lw=1.2, zorder=2)
+        ax.axhline(a.full_scale_counts, color="0.5", ls="--", lw=0.8, zorder=2)
         ax.text(0.995, a.full_scale_counts, "full scale", transform=ax.get_yaxis_transform(),
                 ha="right", va="bottom", color="0.5", fontsize=11, clip_on=True)
-        edge = [patheffects.withStroke(linewidth=4, foreground="0.25")]   # yellow on white
+        # 0.8 pt in all, so that the peak under it stays visible; the dark edge
+        # shows yellow on white
+        edge = [patheffects.withStroke(linewidth=0.8, foreground="0.25")]
         self.marks = []
         for k in range(N_LINES):
-            line = ax.axvline(cal.lo, ls="--", lw=2, zorder=2.5, visible=False,
+            line = ax.axvline(cal.lo, ls="--", lw=0.4, zorder=2.5, visible=False,
                               path_effects=edge)
             label = ax.text(cal.lo, 0.97 - 0.06 * k, str(k + 1),
                             transform=ax.get_xaxis_transform(), ha="center", va="top",
