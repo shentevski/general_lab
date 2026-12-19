@@ -9,13 +9,13 @@ serial link, both set at the top of each script.
 
 | script | what it does |
 | --- | --- |
-| `power_vs_rep_rate.py` | mean 266 nm power and mean energy per pulse against the laser's pulse repetition frequency |
-| `measure_delay.py` | start–stop delay between the laser sync and the detector, fired shot by shot |
+| `measurements/power_vs_rep_rate.py` | mean 266 nm power and mean energy per pulse against the laser's pulse repetition frequency |
+| `measurements/measure_delay.py` | start–stop delay between the laser sync and the detector, fired shot by shot |
 | `laser_trigger/laser_trigger.ino` | the Arduino sketch: one 5 V, 1 ms pulse on D8 per character received |
 | `laser_trigger/upload.py` | compiles and uploads the sketch with `arduino-cli`, detecting board and port |
-| `debug/fire_trigger.py` | fires the trigger by hand, no Time Tagger — checks the Arduino → laser link alone |
-| `debug/tag_pulses.py` | sends the Arduino pulse into the tagger and prints its width and spacing |
-| `debug/single_photons_v1.py` | records all tagger channels while you fire by hand; saves CSV + raw `.ttbin` |
+| `checks/fire_trigger.py` | fires the trigger by hand, no Time Tagger — checks the Arduino → laser link alone |
+| `checks/tag_pulses.py` | sends the Arduino pulse into the tagger and prints its width and spacing |
+| `measurements/single_photons_v1.py` | records all tagger channels while you fire by hand; saves CSV + raw `.ttbin` |
 
 Only one program can hold the COM port, so close the others (and the Arduino
 Serial Monitor) before starting one.
@@ -23,7 +23,7 @@ Serial Monitor) before starting one.
 ## power_vs_rep_rate.py
 
 ```
-python power_vs_rep_rate.py
+python measurements/power_vs_rep_rate.py
 ```
 
 Connects the Thorlabs meter, sets it to 266 nm, then loops: set the laser's
@@ -46,7 +46,7 @@ the same one the polarimetry scripts use.
 ## measure_delay.py
 
 ```
-python measure_delay.py
+python measurements/measure_delay.py
 ```
 
 Fires the laser through the Arduino one shot at a time (`s` fires, `q` stops
