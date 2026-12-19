@@ -64,8 +64,8 @@ import analyze_collection as ac      # gating maths and the analysis, same folde
 # -------------------- settings --------------------
 SYNC_CH = 5                  # laser sync output
 DET_CH = 1                   # single-photon detector
-SYNC_TRIGGER_LEVEL = 0.5     # V
-DET_TRIGGER_LEVEL = 0.5      # V
+SYNC_TRIGGER_LEVEL = 2.0     # V
+DET_TRIGGER_LEVEL = 2.0      # V
 
 GATE_BEFORE_NS = 20          # the gate starts this long before the delay peak
 GATE_AFTER_NS = 80           # ... and ends this long after it
