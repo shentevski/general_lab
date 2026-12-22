@@ -9,12 +9,22 @@ Add `--simulate` to any of the three scripts to rehearse without hardware.
 | `python calibrate_wavelength.py` | after the lamp input, prisms or DMD moved | `calibrate_wavelength.json` (also the DMD and spectrometer settings all scripts share) |
 | `python calibrate_power.py` | after a wavelength calibration, or when the spectrometer or its fibre moved | `calibrate_power.json`, `calibrate_power_analysis.json` |
 
-## After a calibration
+## After a calibration: nothing to set
 
-- **Wavelength:** nothing to do. The newest calibration is used automatically.
-- **Power:** set `"power_conversion"` in `settings/dmd_measure.json` to the new
-  `<stamp>_conversion.json`, with forward slashes in the path. If you copy that file somewhere
-  else, copy `<stamp>_meta.json` with it.
+Both kinds are saved in `Desktop/DMD_data/calibrations/`, and `dmd_measure.py` finds them:
+
+| folder | what |
+|---|---|
+| `<date>_<time>/` | a wavelength calibration |
+| `<date>_<time>_power/` | a power calibration |
+
+- **Used:** the newest wavelength calibration, and the newest power calibration (one made with
+  that wavelength calibration, if there is one). `dmd_measure.py` prints both when it starts, and
+  warns if they don't belong together.
+- **No power calibration there yet:** WM-AC3 is used (`settings/WM-AC3_conversion/`).
+- **Old data analysed again** use the power calibration of their own time, not today's.
+- **To choose one yourself:** `calibration_file` and `power_conversion` in
+  `settings/dmd_measure.json`.
 
 ## Analyse saved data again
 

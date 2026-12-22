@@ -1,5 +1,6 @@
 """Spectrometer counts -> optical power of a line, for dmd_measure.py's
-results in nW. It reads the conversion curves the WM-AC power scans fit
+results in nW, and which power calibration to take (choose). It reads the
+conversion curves the power scans fit
 (wavelength_mixer_measurements: analyze_power.py writes <stamp>_conversion.json,
 reanalyse_power.py writes <stamp>_reanalysis_summary.json).
 
@@ -61,6 +62,69 @@ def _read_json(path: Path) -> dict:
         return {}
 
 
+RUN_SUFFIX = "_power"      # <data_dir>/calibrations/<date>_<time>_power/: a power calibration
+
+
+def power_runs(calibrations) -> list:
+    """(folder, its conversion file) of every power calibration in the
+    calibrations folder, oldest first; None for a run without a result (not
+    finished, or not analysed). A reanalyse_power.py summary put in the run's
+    folder goes before the conversion calibrate_power.py made."""
+    runs = []
+    for folder in sorted(Path(calibrations).glob(f"*{RUN_SUFFIX}*")):
+        if folder.is_dir():
+            found = [p for end in ("conversion", "reanalysis_summary")
+                     for p in sorted(folder.glob(f"*_{end}.json"))
+                     if not p.name.startswith("._")]            # macOS files on the SSD
+            runs.append((folder, found[-1] if found else None))
+    return runs
+
+
+def choose(calibrations, builtin, calibration_file, measured=None):
+    """The conversion for a measurement: (Conversion or None, notes to print).
+    Its .chosen says why it was taken.
+
+    The newest power calibration made before the measurement (measured: its
+    date_time stamp; None = now), and with the same wavelength calibration if
+    there is one. So data analysed again later keep the conversion of their own
+    time. builtin (WM-AC3) counts as one more power calibration."""
+    good, notes = [], []
+    runs = power_runs(calibrations)
+    for path in [Path(builtin)] + [f for _, f in runs if f]:
+        try:
+            c = Conversion(path)
+            if not (c.lo < c.hi and np.all(np.isfinite(c.factor([c.lo, c.hi])))):
+                raise ValueError("no valid curve in it")
+            good.append(c)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            notes.append(f"WARNING: power calibration skipped, {path}: {e}")
+    good.sort(key=lambda c: c.stamp)
+    if not good:
+        return None, notes
+    cal = calibration_id(calibration_file).split("/")[0]
+    same = [c for c in good if (c.valid_for["dmd_calibration"] or "").split("/")[0] == cal]
+
+    def before(cs):
+        return [c for c in cs if measured is None or c.stamp <= measured]
+
+    if before(same):
+        best, why = before(same)[-1], "the newest one with this wavelength calibration"
+    elif same:
+        best, why = same[0], "the first one with this wavelength calibration"
+    elif before(good):
+        best = before(good)[-1]
+        why = "the newest one" + (" before the measurement" if measured else "")
+    else:
+        best, why = good[0], "the oldest one: none was made before the measurement"
+    if not any(f for _, f in runs):
+        why = f"the built-in one: no finished power calibration in {calibrations}"
+    best.chosen = why
+    if measured is None and runs and runs[-1][1] is None and runs[-1][0].name > best.stamp:
+        notes.append(f"note: the newest power calibration, {runs[-1][0].name}, has no result "
+                     f"(not finished or not analysed): not used")
+    return best, notes
+
+
 class Conversion:
     """Spectrometer reading -> optical power of a line:
 
@@ -97,6 +161,7 @@ class Conversion:
 
     def __init__(self, path):
         self.path = Path(path)
+        self.chosen = "set by power_conversion"              # why this one; see choose()
         self.d = json.loads(self.path.read_text())
         fits = self.d.get("fits", {})
         if "wavelength_range_nm" in self.d:                  # analyze_power.py
@@ -179,6 +244,7 @@ class Conversion:
     def summary(self) -> dict:
         """What to record next to results converted with it."""
         return {"file": str(self.path), "description": self.describe(),
+                "chosen": self.chosen,
                 "formula": "P_W = F(lambda) x A_counts / t_ms; F in W per (count/ms) at "
                            "lambda = the line centre the spectrometer measures",
                 "model": self.model, "range_nm": [self.lo, self.hi], "rms_pct": self.rms_pct,
@@ -215,8 +281,8 @@ class Conversion:
             if got.split("/")[0] != v["dmd_calibration"].split("/")[0]:
                 out.append(f"DMD calibration {got}; the conversion was made with "
                            f"{v['dmd_calibration']}: if the setup was realigned since "
-                           f"{self.run}, the conversion is no longer valid -- do a new "
-                           f"WM-AC power scan")
+                           f"{self.run}, the conversion is no longer valid -- run "
+                           f"calibrate_power.py")
         return out
 
     # -- numbers ---------------------------------------------------------------

@@ -3,7 +3,7 @@
 power against the AREA and against the PEAK of the line, step by step.
 
     python calibrate_power.py --analyze               # the newest run in
-                                                      # <data_dir>/power_characterization
+                                                      # <data_dir>/calibrations/*_power
     python calibrate_power.py --analyze <run folder>  # (or its *_meta.json)
     python calibrate_power.py --analyze --simulate    # the newest simulated run
 
@@ -47,6 +47,7 @@ from pathlib import Path
 
 import numpy as np
 
+from power_conversion import RUN_SUFFIX
 from power_common import (HARDWARE_JSON, area_and_peak, dc, interp_rows,
                           line_window, photons_per_s, read_csv, runs_root, write_csv)
 
@@ -97,9 +98,10 @@ def find_run(a):
         meta_path = found[0]
     else:
         root = runs_root(a)
-        found = sorted(root.glob("*/*_meta.json"))
+        found = sorted(p for p in root.glob(f"*{RUN_SUFFIX}*/*_meta.json")
+                       if not p.name.startswith("._"))
         if not found:
-            raise SystemExit(f"no run in {root} -- run calibrate_power.py first")
+            raise SystemExit(f"no power run in {root} -- run calibrate_power.py first")
         meta_path = found[-1]
     meta = json.loads(meta_path.read_text())
     if meta.get("kind") != "dmd_power_characterization":
@@ -390,6 +392,8 @@ def save(folder, st, a, meta, res, steps, fits):
            "error": suf, "run": str(folder), "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
     (folder / f"{st}_conversion.json").write_text(json.dumps(out, indent=2))
     print(f"\n  saved: {st}_results.csv, {st}_conversion.csv, {st}_conversion.json")
+    if folder.parent.name == "calibrations" and RUN_SUFFIX in folder.name:
+        print("  dmd_measure.py takes the newest power calibration automatically")
 
 
 # --------------------------------------------------------------------------- #

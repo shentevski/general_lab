@@ -23,12 +23,12 @@ import dmd_common as dc
 from dmd_common import find_peak, read_csv, write_csv      # noqa: F401
 
 HARDWARE_JSON = dc.SETTINGS / "calibrate_wavelength.json"
-RUNS = "power_characterization"           # <data_dir>/power_characterization/<date>_<time>/
 H_PLANCK, C_LIGHT = 6.62607015e-34, 299792458.0
 
 
 def runs_root(a) -> Path:
-    return dc.data_root(a) / RUNS
+    """Beside the wavelength calibrations; a power run is <date>_<time>_power/."""
+    return dc.data_root(a) / "calibrations"
 
 
 # --------------------------------------------------------------------------- #

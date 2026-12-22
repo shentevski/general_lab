@@ -48,7 +48,8 @@ the Thorlabs Optical Power Monitor first.
    takes the newest calibration.
 2. **Rehearse:** `python calibrate_power.py --simulate`, and answer every prompt.
 3. **Measure:** `python calibrate_power.py`.
-4. **Analyse:** offered at the end of the scan, or later `python calibrate_power.py --analyze` (the
+4. **Analysis:** runs by itself at the end of the scan. `dmd_measure.py` then finds the result by
+   itself. To repeat it: `python calibrate_power.py --analyze` (the
    newest run) or `python calibrate_power.py --analyze <run folder>`.
 
 ## The scan: `calibrate_power.py`
@@ -76,7 +77,7 @@ same broadband scatter reads differently at every setting, and a background read
 another wavelength would not cancel it. In simulation, a background read once at 597 nm
 would have put the power 20 % too high at 482 nm and 4 % too low at 712 nm.
 
-Output in `<data_dir>/power_characterization/<date>_<time>/` (`data_dir` null =
+Output in `<data_dir>/calibrations/<date>_<time>_power/` (`data_dir` null =
 `Desktop/DMD_data`, simulated runs under `…/simulated`), all prefixed with the date and time:
 
 | file | contents |

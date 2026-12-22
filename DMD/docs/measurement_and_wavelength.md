@@ -14,7 +14,7 @@ source → prism → spectrum on the DMD (lines pick bands) → prism (recombine
 | `dmd_measure.py` + `settings/dmd_measure.json` | single measurements (1–3 wavelengths) and scans, sample in / out, analysis |
 | `lib/dmd_live.py` | the live view of `dmd_measure.py` (menu 3): the spectrum in real time, lines 1–3 switched on and off in the window, Save spectrum for the one on screen ([Live view](#live-view)) |
 | `lib/dmd_common.py` | hardware, simulator, peak finder, calibration file |
-| `lib/power_conversion.py` + `settings/WM-AC3_conversion/` | counts → nW, and the WM‑AC3 conversion it uses ([Power units](#power-units)) |
+| `lib/power_conversion.py` + `settings/WM-AC3_conversion/` | counts → nW, picking the power calibration, and the built-in WM‑AC3 one ([Power units](#power-units)) |
 | `lib/dmd_diagnose.py` | troubleshooting: why IN ≠ OUT with nothing in the beam, and where the time goes |
 
 Hardware: [`dlp6500-hid`](https://github.com/shentevski/dlp6500-hid) (`import dlpc900_hid`), the
@@ -171,9 +171,19 @@ P = F(λ) · A / t
 | window | centre ± `window_fwhm` × FWHM, where FWHM is the line's full width at half maximum in the sample‑OUT spectrum |
 | t | exposure, in ms |
 | λ | the line's centre as the spectrometer measures it (not the calibrated wavelength) |
-| F(λ) | conversion factor, in W per (count/ms), from a WM‑AC power scan |
+| F(λ) | conversion factor, in W per (count/ms), from a power calibration |
 
-F comes from WM‑AC3 (run 20261124_190405), where every line was measured with the
+**Which power calibration.** With `"power_conversion": "auto"` (the default), F comes from
+`<data_dir>/calibrations/<date>_<time>_power/`, where `calibrate_power.py` saves. The script takes
+the newest one made before the measurement, and with the same wavelength calibration if there is
+one. A new measurement therefore gets the newest one, and data analysed again later keep the
+conversion of their own time. Runs that were not finished or not analysed are skipped. The console
+and `_power_conversion.json` say which one was used and why. If a run needs `reanalyse_power.py`
+(a step that one smooth curve can't follow), put its `…_reanalysis_summary.json` in the run's
+`_power` folder: it goes before the run's own conversion.
+
+**WM‑AC3** is the built-in one, used until there is a power calibration in `calibrations/`. The
+numbers below are for it. In that run (20261124_190405), every line was measured with the
 spectrometer and with a power meter. ln F is fitted with two 4th‑order polynomials in λ, one
 for below and one for above 505.6 nm, blended into each other over about 2.6 nm
 (`reanalyse_power.py --join`). It matches the power meter to 1.31 % rms over WM‑AC3's 37
@@ -225,16 +235,17 @@ the console state it instead.
 that range ("no power conversion"; grey in the scan‑2 map), and the console gives those lines
 in counts.
 
-**When it holds.** F holds for the setup WM‑AC3 measured. The script still converts, but
-warns (on the console, in the figure title as "differs from WM‑AC3: …", and in
-`_power_conversion.json`) when a measurement has:
+**When it holds.** F holds for the setup its power calibration measured. The script still
+converts, but warns (on the console, in the figure title as "differs from WM‑AC3: …", and in
+`_power_conversion.json`) when a measurement
+differs from it. For WM‑AC3 that is:
 - `line_width_rows` other than 20, or `hw_average` other than 5;
 - `background` other than `dmd`: the shutter background leaves the DMD scatter and the room
   light in the counts;
 - another window than centre ± 1.5 × FWHM (`window_fwhm`, or `band_halfwidth_nm` set). With
   ± 1 × FWHM, WM‑AC3's own lines come out 5 % low on average (8.7 % rms);
 - a DMD calibration other than 20261124_185930 (WM‑AC3's). If the setup was realigned since
-  WM‑AC3, the conversion is no longer valid: do a new WM‑AC power scan.
+  WM‑AC3, the conversion is no longer valid: run `calibrate_power.py`.
 
 Another exposure gives no warning. F is per count/ms, so it assumes the counts grow in
 proportion to the exposure; WM‑AC3 was measured at 150 ms only, so that is untested, and the
@@ -246,7 +257,7 @@ byte what the script gave before the power units were added (checked on 20 singl
 measurements and both kinds of scan), except 4 figures where value labels used to overlap and
 are now placed apart.
 
-**Another conversion:** set `power_conversion` to another `…_reanalysis_summary.json` from
+**A conversion of your choice:** set `power_conversion` to a `…_reanalysis_summary.json` from
 `reanalyse_power.py`, or to a `…_conversion.json` from `calibrate_power.py`, as a path relative
 to the main folder or an absolute one.
 
@@ -374,7 +385,7 @@ is refused).
 | `window_fwhm` | the window in FWHMs when `band_halfwidth_nm` is null; 1.5 = the window the power conversion was made with |
 | `search_nm` | how far from the calibrated wavelength a peak is looked for |
 | `min_signal_counts` | in/out and absorbance only where sample‑out has at least this |
-| `power_conversion` | counts → nW: a WM‑AC `…_reanalysis_summary.json`, relative to the main folder or absolute; default WM‑AC3's joined curve (the copy in `settings/WM-AC3_conversion/`); `null` = counts only. See [Power units](#power-units) |
+| `power_conversion` | counts → nW: `"auto"` = the newest power calibration in `<data_dir>/calibrations/`, WM‑AC3 until there is one; or a `…_conversion.json` or `…_reanalysis_summary.json`, relative to the main folder or absolute; `null` = counts only. See [Power units](#power-units) |
 
 Any key can be overridden for one run on the command line, e.g. `--line-width-rows 10`.
 A misspelled key in a JSON is rejected with the list of valid keys.

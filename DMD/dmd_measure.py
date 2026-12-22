@@ -54,7 +54,8 @@ integral is taken frame by frame; its mean and spread give the error, propagated
 
 Power units (power_conversion; null = counts): the integrated counts A of a
 line become its optical power P = F(lambda) x A / t, with t the exposure (ms)
-and F (W per count/ms) from the WM-AC3 power scan, at the line centre lambda
+and F (W per count/ms) from the newest power calibration (calibrate_power.py;
+WM-AC3 until there is one), at the line centre lambda
 the spectrometer measures. Printed and plotted in nW, spectra in nW/nm. It is
 done in the analysis, so --analyze redraws old data in nW. Divide and
 absorbance are ratios, the same in either unit. The error of F is a scale
@@ -79,17 +80,16 @@ from dmd_common import (HERE, SETTINGS, Calibration, ask_choice, ask_exposure,
                         find_peak, finish_figure, float_or_none, get_plt, hardware_args,
                         interp_background, make_rig, new_folder, parse_config,
                         read_csv, stamp, str2bool, write_csv)
-from power_conversion import Conversion
+from power_conversion import Conversion, choose
 
 SIDES = (("in", "Put the sample IN, then press Enter to measure..."),
          ("out", "Take the sample OUT, then press Enter to measure..."))
 ANALYSES = {"1": "subtract", "2": "divide", "3": "absorbance"}
 LABELS = {"subtract": "in - out (counts)", "divide": "in / out",
           "absorbance": "-log10(in / out)"}
-# results in nW: the spectrometer -> power conversion of WM-AC3 (reanalyse_power.py
-# --gap 498 508 --join), a copy in settings/WM-AC3_conversion/; the path is relative
-# to this script's folder; power_conversion null = counts
-POWER_CONVERSION = "settings/WM-AC3_conversion/20261124_190405_reanalysis_summary.json"
+# the built-in power calibration, used until calibrate_power.py has made one: WM-AC3
+# (reanalyse_power.py --gap 498 508 --join)
+WM_AC3 = SETTINGS / "WM-AC3_conversion" / "20261124_190405_reanalysis_summary.json"
 
 
 # --------------------------------------------------------------------------- #
@@ -173,12 +173,22 @@ def str_or_none(s):
     return None if str(s).lower() in ("", "none", "null") else str(s)
 
 
-def load_conversion(a):
-    """The spectrometer -> power conversion named by power_conversion (relative
-    to this folder, or absolute), or None: results in counts. Also None,
-    with a warning, when the file is not there or not a conversion."""
+def load_conversion(a, calibration_file, measured=None, data=None):
+    """The spectrometer -> power conversion, or None: results in counts.
+    power_conversion "auto": found in <data_dir>/calibrations/ by choose(), for a
+    measurement with this wavelength calibration, taken at `measured` (its stamp;
+    None = now); data = its folder, whose own calibrations/ goes first. Else the
+    file it names (relative to this folder, or absolute); None, with a warning,
+    when that is not there or not a conversion."""
     if not a.power_conversion:
         return None
+    if a.power_conversion == "auto":
+        near = [p / "calibrations" for p in (Path(data).resolve().parents if data else ())]
+        root = next((p for p in near if p.is_dir()), data_root(a) / "calibrations")
+        conv, notes = choose(root, WM_AC3, calibration_file, measured)
+        for n in notes:
+            print(f"  {n}")
+        return conv
     p = Path(a.power_conversion).expanduser()
     p = p if p.is_absolute() else HERE / p
     try:
@@ -254,7 +264,7 @@ class Power:
     def report(self):
         """The conversion, its own error and its warnings, on the console."""
         c = self.conv
-        print(f"  power: {c.describe()}")
+        print(f"  power: {c.describe()}\n         ({c.chosen})")
         print(f"         P = F(line centre) x area / exposure; the error of F, "
               f"{c.uncertainty()},\n         is a scale error common to all values: not in "
               f"the error bars")
@@ -403,7 +413,7 @@ def analyse_single(meta_path: Path, a, kinds):
                                                 I["out"][:, 1])
     peaks["overlap"] = np.array(overlap, int)
     peaks["frames"] = np.full(len(cal_nm), n)
-    conv = load_conversion(a)
+    conv = load_conversion(a, meta["calibration_file"], meta["stamp"], folder)
     pw = Power(conv, meta, a) if conv else None
     if pw:                                       # nW of every line, F at its centre
         knw = pw.per_count(peaks["centre_nm"])
@@ -588,7 +598,7 @@ def analyse_scan(meta_path: Path, a, kinds):
                  - net[s, "stat"].mean(axis=1) for s in ("in", "out")}       # (K, P)
 
     # ---- in nW: F at each peak's measured centre --------------------------- #
-    conv = load_conversion(a)
+    conv = load_conversion(a, meta["calibration_file"], meta["stamp"], folder)
     pw = Power(conv, meta, a) if conv else None
     delta_nw = None
     if pw:
@@ -1358,11 +1368,12 @@ def build_parser(description=__doc__):
                    help="a peak is looked for this far from its calibrated wavelength")
     g.add_argument("--min-signal-counts", type=float, default=100.0, dest="min_signal_counts",
                    help="in/out and absorbance only where sample-out has this much")
-    g.add_argument("--power-conversion", type=str_or_none, default=POWER_CONVERSION,
+    g.add_argument("--power-conversion", type=str_or_none, default="auto",
                    dest="power_conversion",
-                   help="results in nW with this conversion: reanalyse_power.py's "
-                        "*_reanalysis_summary.json (or analyze_power.py's *_conversion.json), "
-                        "relative to this folder or absolute; null = counts")
+                   help="results in nW: auto = the newest power calibration in "
+                        "<data_dir>/calibrations/ (WM-AC3 until there is one); or a file, "
+                        "*_conversion.json or *_reanalysis_summary.json, relative to this "
+                        "folder or absolute; null = counts")
     g.add_argument("--show-plots", type=str2bool, default=True, dest="show_plots")
     g.add_argument("--notes", default="")
     return ap
@@ -1386,8 +1397,9 @@ def main(argv=None) -> int:
     root = data_root(a)
     print(f"\ncalibration: {cal.describe()}")
     print(f"data       : {root}")
-    conv = load_conversion(a)
+    conv = load_conversion(a, cal.path)
     print(f"power      : {conv.describe() if conv else 'counts'}"
+          + (f"\n             ({conv.chosen})" if conv else "")
           + ("" if conv or a.power_conversion else "  (power_conversion is null)"))
     if conv:
         say_warnings(conv.check(a.line_width_rows, a.hw_average, a.background, cal.path,

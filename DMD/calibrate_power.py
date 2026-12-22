@@ -38,8 +38,10 @@ between reference points); passing everything is a monitor of the source, so
 the analysis can correct for its drift during a pass.
 
 Everything is saved as soon as a pass is done, in
-<data_dir>/power_characterization/<date>_<time>/. lib/analyze_power.py compares
-the power with the area and the peak of the line (it is offered at the end).
+<data_dir>/calibrations/<date>_<time>_power/, beside the wavelength
+calibrations. The analysis (lib/analyze_power.py) follows by itself: it compares
+the power with the area and the peak of the line and saves the conversion, which
+dmd_measure.py then finds by itself.
 """
 
 from __future__ import annotations
@@ -56,6 +58,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))   # the shared 
 
 from power_common import (HARDWARE_JSON, dc, interp_rows, make_rig, runs_root,
                           write_csv)
+from power_conversion import RUN_SUFFIX
 
 
 # --------------------------------------------------------------------------- #
@@ -310,7 +313,7 @@ def main(argv=None) -> int:
               f"{est_pm / 60:.1f} min for the power meter pass")
 
         st = dc.stamp()
-        folder = dc.new_folder(root, st)
+        folder = dc.new_folder(root, st + RUN_SUFFIX)
         print("\nspectrometer pass:")
         spec = spectrometer_pass(r, a, cal, offsets, n)
         steps["t_spec_s"] = spec["t"]
@@ -368,11 +371,9 @@ def main(argv=None) -> int:
     print(f"  line power {1e6 * np.nanmin(p):.4g} to {1e6 * np.nanmax(p):.4g} uW")
     print(f"saved: {folder}")
 
-    if input("\nAnalyse now? [Y/n]: ").strip().lower() in ("", "y", "yes"):
-        import analyze_power
-        analyze_power.main([str(folder)] + (["--simulate"] if a.simulate else []))
-    else:
-        print(f"  later: python calibrate_power.py --analyze \"{folder}\"")
+    print(f"\nanalysis (again later: python calibrate_power.py --analyze \"{folder}\")")
+    import analyze_power
+    analyze_power.main([str(folder)] + (["--simulate"] if a.simulate else []))
     return 0
 
 
