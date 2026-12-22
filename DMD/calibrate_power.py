@@ -2,15 +2,19 @@
 """One DMD line scan with the spectrometer, then the same scan with the power
 meter, to connect the spectrometer reading to the optical power.
 
-    python power_scan.py              # reads power_scan.json; the DMD and
+    python calibrate_power.py         # reads calibrate_power.json; the DMD and
                                       # spectrometer settings (and data_dir) from
-                                      # ../DMD/dmd_calibration.json
-    python power_scan.py --simulate   # rehearse, no hardware
+                                      # calibrate_wavelength.json
+    python calibrate_power.py --simulate
+                                      # rehearse, no hardware
+    python calibrate_power.py --analyze [run folder]
+                                      # the analysis only (default: the newest run);
+                                      # its settings: calibrate_power_analysis.json
 
     source -> prism -> DMD (one line) -> prism (recombine) -> spectrometer  (pass 1)
                                                            -> power meter   (pass 2)
 
-The newest DMD calibration (../DMD/dmd_calibration.py, or calibration_file)
+The newest DMD calibration (calibrate_wavelength.py, or calibration_file)
 turns the scan's wavelengths into line positions. Both passes visit the same
 line positions in the same order.
 
@@ -34,7 +38,7 @@ between reference points); passing everything is a monitor of the source, so
 the analysis can correct for its drift during a pass.
 
 Everything is saved as soon as a pass is done, in
-<data_dir>/power_characterization/<date>_<time>/. analyze_power.py compares
+<data_dir>/power_characterization/<date>_<time>/. lib/analyze_power.py compares
 the power with the area and the peak of the line (it is offered at the end).
 """
 
@@ -44,10 +48,13 @@ import argparse
 import json
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 
-from power_common import (HARDWARE_JSON, HERE, dc, interp_rows, make_rig, runs_root,
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))   # the shared code
+
+from power_common import (HARDWARE_JSON, dc, interp_rows, make_rig, runs_root,
                           write_csv)
 
 
@@ -249,7 +256,12 @@ def pm_columns(steps, pm):
 
 
 def main(argv=None) -> int:
-    a = dc.parse_config(build_parser(), argv, HERE / "power_scan.json", HARDWARE_JSON)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--analyze" in argv:                   # no measurement: the analysis only
+        import analyze_power
+        argv.remove("--analyze")
+        return analyze_power.main(argv)
+    a = dc.parse_config(build_parser(), argv, dc.SETTINGS / "calibrate_power.json", HARDWARE_JSON)
     cal = dc.Calibration(dc.find_calibration(a, a.calibration_file))
     cal.check(a)
     root = runs_root(a)
@@ -356,11 +368,11 @@ def main(argv=None) -> int:
     print(f"  line power {1e6 * np.nanmin(p):.4g} to {1e6 * np.nanmax(p):.4g} uW")
     print(f"saved: {folder}")
 
-    if input("\nAnalyse now (analyze_power.py)? [Y/n]: ").strip().lower() in ("", "y", "yes"):
+    if input("\nAnalyse now? [Y/n]: ").strip().lower() in ("", "y", "yes"):
         import analyze_power
         analyze_power.main([str(folder)] + (["--simulate"] if a.simulate else []))
     else:
-        print(f"  later: python analyze_power.py \"{folder}\"")
+        print(f"  later: python calibrate_power.py --analyze \"{folder}\"")
     return 0
 
 

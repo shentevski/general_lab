@@ -27,10 +27,10 @@ A number marked '<<' differs from 1 by more than 3 noise widths and more
 than 1 %. Every step is timed. Everything is saved in
 <data_dir>/diagnostics/<date>_<time>/.
 
-    python dmd_diagnose.py
-    python dmd_diagnose.py --simulate        (rehearsal: no hardware)
+    python lib/dmd_diagnose.py
+    python lib/dmd_diagnose.py --simulate        (rehearsal: no hardware)
 
-Settings come from dmd_measure.json and dmd_calibration.json, as in the
+Settings come from dmd_measure.json and calibrate_wavelength.json, as in the
 measurement, plus --repeats (3) and --idle-s (5).
 """
 
@@ -39,10 +39,13 @@ from __future__ import annotations
 import json
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 
-from dmd_common import (HERE, Calibration, ask_exposure, ask_float, data_root,
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))     # dmd_measure.py
+
+from dmd_common import (SETTINGS, Calibration, ask_exposure, ask_float, data_root,
                         fill_report, find_calibration, make_rig, new_folder,
                         parse_config, stamp)
 from dmd_measure import band_window, build_parser, measure_lines
@@ -84,7 +87,8 @@ def main(argv=None) -> int:
     g.add_argument("--repeats", type=int, default=3, help="times D, B, C and E are done")
     g.add_argument("--idle-s", type=float, default=5.0, dest="idle_s",
                    help="the pause in B")
-    a = parse_config(ap, argv, HERE / "dmd_measure.json", HERE / "dmd_calibration.json")
+    a = parse_config(ap, argv, SETTINGS / "dmd_measure.json",
+                     SETTINGS / "calibrate_wavelength.json")
     cal = Calibration(find_calibration(a, a.calibration_file))
     cal.check(a)
     print(f"\ncalibration: {cal.describe()}")
@@ -281,7 +285,7 @@ def main(argv=None) -> int:
     if dmd:
         said = True
         print(f"  * {dmd}.\n    The DMD background between IN and OUT changes the light. "
-              f"Confirm with background 'shutter' in dmd_calibration.json (the DMD then "
+              f"Confirm with background 'shutter' in calibrate_wavelength.json (the DMD then "
               f"keeps the line all the time).")
     if significant(ratio.mean(), sd_r):
         said = True

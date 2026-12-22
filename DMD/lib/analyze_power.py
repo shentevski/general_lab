@@ -2,11 +2,12 @@
 """Connect the spectrometer reading to the optical power: the power meter's
 power against the AREA and against the PEAK of the line, step by step.
 
-    python analyze_power.py               # the newest run in <data_dir>/power_characterization
-    python analyze_power.py <run folder>  # (or its *_meta.json)
-    python analyze_power.py --simulate    # the newest simulated run
+    python calibrate_power.py --analyze               # the newest run in
+                                                      # <data_dir>/power_characterization
+    python calibrate_power.py --analyze <run folder>  # (or its *_meta.json)
+    python calibrate_power.py --analyze --simulate    # the newest simulated run
 
-For every step of power_scan.py:
+For every step of calibrate_power.py:
   area   the line's counts summed over its window (centre +- band_halfwidth_nm,
          or +- window_fwhm x its FWHM), background subtracted
   peak   the line's brightest pixel, refined with a parabola through it and
@@ -46,7 +47,7 @@ from pathlib import Path
 
 import numpy as np
 
-from power_common import (HARDWARE_JSON, HERE, area_and_peak, dc, interp_rows,
+from power_common import (HARDWARE_JSON, area_and_peak, dc, interp_rows,
                           line_window, photons_per_s, read_csv, runs_root, write_csv)
 
 
@@ -98,11 +99,11 @@ def find_run(a):
         root = runs_root(a)
         found = sorted(root.glob("*/*_meta.json"))
         if not found:
-            raise SystemExit(f"no run in {root} -- run power_scan.py first")
+            raise SystemExit(f"no run in {root} -- run calibrate_power.py first")
         meta_path = found[-1]
     meta = json.loads(meta_path.read_text())
     if meta.get("kind") != "dmd_power_characterization":
-        raise SystemExit(f"{meta_path}: not a power_scan.py run")
+        raise SystemExit(f"{meta_path}: not a calibrate_power.py run")
     if "power_meter" not in meta.get("passes_done", []):
         raise SystemExit(f"{meta_path.parent}: only the spectrometer pass is in this run "
                          f"(the power meter pass did not finish)")
@@ -522,7 +523,8 @@ def figures(folder, st, a, meta, res, fits, used, S, PM, spec_mon, pm_mon, truth
 
 
 def main(argv=None) -> int:
-    a = dc.parse_config(build_parser(), argv, HERE / "analyze_power.json", HARDWARE_JSON)
+    a = dc.parse_config(build_parser(), argv, dc.SETTINGS / "calibrate_power_analysis.json",
+                        HARDWARE_JSON)
     folder, meta = find_run(a)
     print(f"run     : {folder}")
     analyse(folder, meta, a)

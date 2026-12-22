@@ -13,14 +13,14 @@ source → prism → DMD (one line = one band) → prism (recombine) → spectro
 
 | file | what |
 |---|---|
-| `power_scan.py` + `power_scan.json` | the two passes: spectrometer, then (after you swap) power meter |
-| `analyze_power.py` + `analyze_power.json` | power against area and peak, the conversion factors, figures |
-| `power_common.py` | the power meter (real and simulated), area and peak of a line, `Conversion` |
+| `calibrate_power.py` + `settings/calibrate_power.json` | the two passes: spectrometer, then (after you swap) power meter |
+| `lib/analyze_power.py` + `settings/calibrate_power_analysis.json` | power against area and peak, the conversion factors, figures |
+| `lib/power_common.py` | the power meter (real and simulated), area and peak of a line, `Conversion` |
 
 The DMD, the spectrometer, the simulator, the calibration and the peak finder come from
-[`../DMD`](../DMD/README.md) (`dmd_common.py`). The shared hardware settings (DMD geometry,
+`lib/dmd_common.py`. The shared hardware settings (DMD geometry,
 `line_on`, `hw_average`, `background`, `data_dir`, …) are read from
-`../DMD/dmd_calibration.json`, so they are set in one place. The power meter uses
+`calibrate_wavelength.json`, so they are set in one place. The power meter uses
 `thorlabs_powermeter`, as in the other general-lab scripts. Close the TI LightCrafter GUI and
 the Thorlabs Optical Power Monitor first.
 
@@ -44,14 +44,14 @@ the Thorlabs Optical Power Monitor first.
 
 ## Order of work
 
-1. **Calibrate the DMD** if anything moved: `python ../DMD/dmd_calibration.py`. The scan
+1. **Calibrate the DMD** if anything moved: `python calibrate_wavelength.py`. The scan
    takes the newest calibration.
-2. **Rehearse:** `python power_scan.py --simulate`, and answer every prompt.
-3. **Measure:** `python power_scan.py`.
-4. **Analyse:** offered at the end of the scan, or later `python analyze_power.py` (the
-   newest run) or `python analyze_power.py <run folder>`.
+2. **Rehearse:** `python calibrate_power.py --simulate`, and answer every prompt.
+3. **Measure:** `python calibrate_power.py`.
+4. **Analyse:** offered at the end of the scan, or later `python calibrate_power.py --analyze` (the
+   newest run) or `python calibrate_power.py --analyze <run folder>`.
 
-## The scan: `power_scan.py`
+## The scan: `calibrate_power.py`
 
 1. You choose the scan's start, stop and step (nm). Enter takes the calibrated range.
 2. **Pass 1, spectrometer.** The DMD passes the whole spectrum and you type an exposure.
@@ -173,11 +173,11 @@ range `power_w` raises an error rather than extrapolate.
 
 ## Settings
 
-`power_scan.json`:
+`calibrate_power.json`:
 
 | key | meaning |
 |---|---|
-| `calibration_file` | `null` = the newest in `<data_dir>/calibrations/`; a relative path is taken from `../DMD` |
+| `calibration_file` | `null` = the newest in `<data_dir>/calibrations/`; a relative path is taken from the main folder |
 | `line_width_rows` | line width (narrower = narrower band, less light) |
 | `exposure_ms` | offered at the exposure prompt |
 | `frames` | spectra per step, offered at the prompt |
@@ -191,7 +191,7 @@ range `power_w` raises an error rather than extrapolate.
 | `pm_range_w` | fixed range (W); `null` = auto range |
 | `zero_pm` | zero the meter with the beam blocked before pass 2 |
 
-`analyze_power.json`:
+`calibrate_power_analysis.json`:
 
 | key | meaning |
 |---|---|

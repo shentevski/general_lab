@@ -2,7 +2,7 @@
 
     source -> prism -> spectrum on the DMD -> prism (recombine) -> [sample] -> spectrometer
 
-A line of mirrors on the DMD picks a band of the spectrum. dmd_calibration.py
+A line of mirrors on the DMD picks a band of the spectrum. calibrate_wavelength.py
 finds which wavelength every line position sends to the spectrometer;
 dmd_measure.py uses that to put lines at the wavelengths you ask for.
 
@@ -26,7 +26,8 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent       # the main folder, above lib/
+SETTINGS = HERE / "settings"
 
 
 def str2bool(s):
@@ -47,9 +48,9 @@ def int_or_none(s):
 
 
 def hardware_args(ap):
-    """Settings shared by both scripts. They live in dmd_calibration.json only:
+    """Settings shared by both scripts. They live in calibrate_wavelength.json only:
     the measurement must use the same DMD geometry as the calibration."""
-    g = ap.add_argument_group("shared settings (kept in dmd_calibration.json)")
+    g = ap.add_argument_group("shared settings (kept in calibrate_wavelength.json)")
     g.add_argument("--dmd-width", type=int, default=1920, dest="dmd_width")
     g.add_argument("--dmd-height", type=int, default=1080, dest="dmd_height")
     g.add_argument("--orientation", type=float, default=90.0,
@@ -96,7 +97,7 @@ def parse_config(ap, argv, own_cfg: Path, hardware_cfg: Path | None = None):
     """Defaults from the JSON files, flags on the command line override them.
 
     own_cfg holds this script's settings. hardware_cfg (the measurement
-    script) is dmd_calibration.json: only its shared hardware keys are taken,
+    script) is calibrate_wavelength.json: only its shared hardware keys are taken,
     so the DMD geometry is set in one place. Unknown keys are rejected: a
     silently ignored typo would run with a default value.
     """
@@ -670,7 +671,7 @@ def find_calibration(a, explicit=None) -> Path:
     root = data_root(a) / "calibrations"
     found = sorted(root.glob(f"*/{CAL_NAME}"))
     if not found:
-        raise SystemExit(f"no calibration in {root} -- run dmd_calibration.py first "
+        raise SystemExit(f"no calibration in {root} -- run calibrate_wavelength.py first "
                          f"(or set calibration_file)")
     return found[-1]
 

@@ -3,14 +3,14 @@
 
     python dmd_measure.py                     # reads dmd_measure.json, and the
                                               # shared hardware settings from
-                                              # dmd_calibration.json
+                                              # calibrate_wavelength.json
     python dmd_measure.py --simulate          # rehearse, no hardware
     python dmd_measure.py --analyze <file>    # analyse saved data again
                                               # (a *_meta.json or a scan folder)
 
     source -> prism -> spectrum on the DMD -> prism (recombine) -> [sample] -> spectrometer
 
-The newest calibration from dmd_calibration.py (or calibration_file) turns the
+The newest calibration from calibrate_wavelength.py (or calibration_file) turns the
 wavelengths you type into line positions on the DMD.
 
 A menu (q quits):
@@ -25,7 +25,7 @@ A menu (q quits):
         stationary line alone. If nothing happens, both = scan + stat; the
         excess (sample IN, and sample OUT as the control) and the extra
         absorbance when both are on are reported with their significance.
-  3  live view (dmd_live.py): the spectrum in real time, with lines 1-3
+  3  live view (lib/dmd_live.py): the spectrum in real time, with lines 1-3
      switched on and off and their wavelengths typed in the window. Save
      spectrum keeps the spectrum on screen (in live/).
 
@@ -72,8 +72,10 @@ from pathlib import Path
 
 import numpy as np
 
-from dmd_common import (HERE, Calibration, ask_choice, ask_exposure, ask_float,
-                        ask_int, clipped, data_root, fill_report, find_calibration,
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))   # the shared code
+
+from dmd_common import (HERE, SETTINGS, Calibration, ask_choice, ask_exposure,
+                        ask_float, ask_int, clipped, data_root, fill_report, find_calibration,
                         find_peak, finish_figure, float_or_none, get_plt, hardware_args,
                         interp_background, make_rig, new_folder, parse_config,
                         read_csv, stamp, str2bool, write_csv)
@@ -85,9 +87,9 @@ ANALYSES = {"1": "subtract", "2": "divide", "3": "absorbance"}
 LABELS = {"subtract": "in - out (counts)", "divide": "in / out",
           "absorbance": "-log10(in / out)"}
 # results in nW: the spectrometer -> power conversion of WM-AC3 (reanalyse_power.py
-# --gap 498 508 --join), a copy in WM-AC3_conversion/ next to this script, relative to
-# this folder; power_conversion null = counts
-POWER_CONVERSION = "WM-AC3_conversion/20261124_190405_reanalysis_summary.json"
+# --gap 498 508 --join), a copy in settings/WM-AC3_conversion/; the path is relative
+# to this script's folder; power_conversion null = counts
+POWER_CONVERSION = "settings/WM-AC3_conversion/20261124_190405_reanalysis_summary.json"
 
 
 # --------------------------------------------------------------------------- #
@@ -1370,7 +1372,8 @@ def main(argv=None) -> int:
     ap = build_parser()
     ap.add_argument("--analyze", metavar="FILE", default=None,
                     help="analyse saved data again: a *_meta.json, or a scan folder")
-    a = parse_config(ap, argv, HERE / "dmd_measure.json", HERE / "dmd_calibration.json")
+    a = parse_config(ap, argv, SETTINGS / "dmd_measure.json",
+                     SETTINGS / "calibrate_wavelength.json")
 
     if a.analyze:
         path, meta = load_meta(Path(a.analyze))

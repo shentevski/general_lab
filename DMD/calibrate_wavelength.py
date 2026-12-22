@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Calibrate DMD line position -> wavelength.
 
-    python dmd_calibration.py               # reads dmd_calibration.json
-    python dmd_calibration.py --simulate    # rehearse, no hardware
-    python dmd_calibration.py --reanalyse <calibration folder>
-                                            # redo the peaks, widths, fit and
-                                            # figure from a saved scan (no hardware)
+    python calibrate_wavelength.py               # reads settings/calibrate_wavelength.json
+    python calibrate_wavelength.py --simulate    # rehearse, no hardware
+    python calibrate_wavelength.py --reanalyse <calibration folder>
+                                                 # redo the peaks, widths, fit and
+                                                 # figure from a saved scan (no hardware)
 
     source -> prism -> spectrum on the DMD -> prism (recombine) -> spectrometer
 
@@ -54,7 +54,9 @@ from pathlib import Path
 
 import numpy as np
 
-from dmd_common import (CAL_NAME, CAL_RUN, HERE, ask_exposure, clipped, data_root,
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))   # the shared code
+
+from dmd_common import (CAL_NAME, CAL_RUN, SETTINGS, ask_exposure, clipped, data_root,
                         fill_report, find_peak, finish_figure, float_or_none, get_plt,
                         hardware_args, int_or_none, interp_background, make_rig,
                         new_folder, offset_limits, parse_config, read_csv, stamp, str2bool,
@@ -100,7 +102,7 @@ def check_direction(r, a, passing, band):
     if light < 0:
         raise SystemExit(f"\nBlocking everything gives MORE light than passing everything: "
                          f"line_on = {str(a.line_on).lower()} is the wrong way round. Set "
-                         f"\"line_on\": {str(not a.line_on).lower()} in dmd_calibration.json.")
+                         f"\"line_on\": {str(not a.line_on).lower()} in calibrate_wavelength.json.")
     if light < 0.01 * ref:
         if input("  hardly any light passes the DMD -- is the source on and aligned? "
                  "Continue anyway? [y/N]: ").strip().lower() != "y":
@@ -354,7 +356,7 @@ def main(argv=None) -> int:
     g.add_argument("--reanalyse", metavar="FOLDER", default=None,
                    help="a calibration folder (or its dmd_calibration.csv): redo the "
                         "analysis from its saved spectra, no hardware")
-    a = parse_config(ap, argv, HERE / "dmd_calibration.json")
+    a = parse_config(ap, argv, SETTINGS / "calibrate_wavelength.json")
     if a.reanalyse:
         return reanalyse(a)
 

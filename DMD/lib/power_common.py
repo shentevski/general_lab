@@ -4,31 +4,25 @@
                                                            -> power meter   (pass 2)
 
 The DMD, the spectrometer, the simulator, the calibration and the peak finder
-come from the DMD scripts (../DMD/dmd_common.py), so the DMD geometry is set
-in one place: ../DMD/dmd_calibration.json. This file adds the power meter
+come from the DMD scripts (dmd_common.py), so the DMD geometry is set
+in one place: calibrate_wavelength.json. This file adds the power meter
 (thorlabs_powermeter), the simulated power meter, and the numbers both
-power_scan.py and analyze_power.py need: the area and the peak of a line.
+calibrate_power.py and analyze_power.py need: the area and the peak of a line.
 """
 
 from __future__ import annotations
 
 import json
 import math
-import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-DMD_DIR = HERE.parent / "DMD"
-if str(DMD_DIR) not in sys.path:
-    sys.path.insert(0, str(DMD_DIR))
+import dmd_common as dc
+from dmd_common import find_peak, read_csv, write_csv      # noqa: F401
 
-import dmd_common as dc                                    # noqa: E402
-from dmd_common import find_peak, read_csv, write_csv      # noqa: E402,F401
-
-HARDWARE_JSON = DMD_DIR / "dmd_calibration.json"
+HARDWARE_JSON = dc.SETTINGS / "calibrate_wavelength.json"
 RUNS = "power_characterization"           # <data_dir>/power_characterization/<date>_<time>/
 H_PLANCK, C_LIGHT = 6.62607015e-34, 299792458.0
 
