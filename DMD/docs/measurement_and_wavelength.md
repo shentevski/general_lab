@@ -12,7 +12,7 @@ source → prism → spectrum on the DMD (lines pick bands) → prism (recombine
 |---|---|
 | `calibrate_wavelength.py` + `settings/calibrate_wavelength.json` | steps one line across the DMD, finds each peak's centre wavelength → `dmd_calibration.csv` |
 | `dmd_measure.py` + `settings/dmd_measure.json` | single measurements (1–3 wavelengths) and scans, sample in / out, analysis |
-| `lib/dmd_live.py` | the live view of `dmd_measure.py` (menu 3): the spectrum in real time, lines 1–3 switched on and off in the window, Save spectrum for the one on screen ([Live view](#live-view)) |
+| `lib/dmd_live.py` | the live view of `dmd_measure.py` (menu 3): the spectrum in real time, in nW/nm or counts, lines 1–3 switched on and off in the window, Save spectrum for the one on screen ([Live view](#live-view)) |
 | `lib/dmd_common.py` | hardware, simulator, peak finder, calibration file |
 | `lib/power_conversion.py` + `settings/WM-AC3_conversion/` | counts → nW, picking the power calibration, and the built-in WM‑AC3 one ([Power units](#power-units)) |
 | `lib/dmd_diagnose.py` | troubleshooting: why IN ≠ OUT with nothing in the beam, and where the time goes |
@@ -212,6 +212,7 @@ So p × Δλ summed over a line's window is that line's P.
   integrated in, out and in − out (nW), printed with the counts they come from;
 - scan: in, out and in − out against the scanning wavelength (nW), in scan 2 for the
   stationary peak too, and the map both − scan − stat (nW/nm);
+- [live view](#live-view): the spectrum (nW/nm) and each line's power (nW);
 - not in nW: in / out, absorbance, excess light, extra absorbance (ratios), the calibration
   and `dmd_diagnose.py`.
 
@@ -397,27 +398,44 @@ while you switch up to three DMD lines on and off. Use it for aligning and check
 setup; **Save spectrum** keeps the spectrum on screen (see below). The code is in
 `dmd_live.py`.
 
-1. Type the exposure in the terminal (Enter keeps the last one). The window opens.
+1. Type the exposure in the terminal (Enter keeps the last one). The window opens and takes
+   a background (see below).
 2. Type a wavelength in a line's box and press Enter (or click anywhere else).
 3. Check the line's box. The DMD shows exactly the checked lines: one box checked = one
    line, two = two lines, three = three lines. With none checked, the DMD blocks everything.
 
 What the window shows:
-- **Spectrum:** raw counts (no background subtracted) against wavelength, over the
-  calibrated range ± 20 nm. The dashed grey line is `full_scale_counts`, where the detector
-  saturates. The title gives the exposure, `hw_average`, the spectra per second, and the
-  brightest pixel as % of full scale. It turns red and says CLIPPED when the spectrum clips.
+- **Spectrum:** power per nm (nW/nm, background subtracted) against wavelength, over the
+  calibrated range ± 20 nm. It is hatched where there is no power calibration.
+- **Title:** the exposure, `hw_average`, the spectra per second, and the brightest raw pixel as
+  % of full scale. It turns red and says CLIPPED when the spectrum clips, in both views.
+- **Show counts** switches to the raw counts (no background subtracted), and **Show power**
+  back. In counts, the dashed grey line is `full_scale_counts`, where the detector saturates.
+  Without a power calibration (`power_conversion: null`) there are only counts.
 - **Markers:** each line on the DMD is marked by a dashed vertical line in its colour, at
   its calibrated wavelength, with its number on top.
 - **One row per line:** the checkbox, a square in the line's colour, the wavelength box, and
-  the peak measured near the line: its centre, FWHM (full width at half maximum) and
-  brightest pixel. Centre and FWHM are taken after subtracting the dark level, estimated as
-  the 10th percentile of the spectrum. A peak with less than `min_signal_counts` above
-  that shows as "no peak here".
+  the peak measured near the line: its centre, FWHM (full width at half maximum) and power in
+  nW (in counts: its brightest pixel). A peak with less than `min_signal_counts` above the
+  background shows as "no peak here".
 - **"allowed:"** above the boxes: the wavelengths the boxes accept, i.e. the calibrated
   range rounded inwards to 0.1 nm, and the calibration it comes from.
 - **"DMD now:"** what the DMD shows at this moment ("changing …" while a new pattern goes on).
 - Messages at the bottom.
+
+**Power:** the same as in the other modes ([Power units](#power-units)): the same power
+calibration, and the same window around each peak. So a line's nW is what a single
+measurement gives, from one spectrum instead of the mean of many. The window names the power
+calibration, and warns in red if it was made with another setup. Next to a line's nW:
+- "no power calibration": the line's centre is outside the calibrated range;
+- "too low: CLIPPED": the detector is saturated there, so use a shorter exposure;
+- "too high: overlap": the windows of two lines overlap (lines closer than about 3 × their
+  FWHM), so each one also counts some of the other's light.
+
+**Background:** taken when the window opens, as in the other modes (`background`, averaged over
+`background_frames`). The exposure can't change while the window is open, so the background always
+fits it. **New background** takes it again, for when the room light or the detector's dark level
+has changed; the lines go off for that moment. The window shows when it was taken.
 
 **Colours:** each line has the approximate colour of light of its wavelength (Dan Bruton's
 approximation; outside 380–780 nm, the colour at the nearer end). A line without a
@@ -430,11 +448,14 @@ message at the bottom says why. Checking a line that has no wavelength yet is re
 
 **Save spectrum:** saves the spectrum on screen in `<data_dir>/live/`, next to `single/` and
 `scan/`, as `<date>_<time>_live_*`:
-- `spectrum.csv`: `wavelength_nm`, `raw_counts` (every pixel, nothing subtracted);
+- `spectrum.csv`: `wavelength_nm`, `raw_counts` (every pixel, nothing subtracted), and with a
+  power calibration `background_counts`, `net_counts` (raw − background) and `power_nW_per_nm`;
 - `meta.json`: the settings, as in the other modes (exposure, `hw_average`, calibration,
   hardware), the time the spectrum was taken, and the three lines: checked or
   not, wavelength, offset (mirror rows), calibrated wavelength, whether it was on the DMD,
-  and the peak measured there (centre, FWHM, brightest pixel; `null` when there is none);
+  and the peak measured there (centre, FWHM, brightest pixel, power and its window; `null` when
+  there is none);
+- `power_conversion.json`: which power calibration made the nW;
 - `window.png`: a picture of the window.
 
 The file always holds a spectrum taken with the checked lines on the DMD. If you click while
@@ -453,7 +474,7 @@ until you quit the menu.
 
 **Speed:** at most 10 spectra per second. One spectrum takes the exposure × `hw_average`
 plus the spectrometer's own overhead; a pattern change adds the DMD upload and
-`dmd_settle_s`. While the window is open, one background thread makes every hardware call
+`dmd_settle_s`. While the window is open, one worker thread makes every hardware call
 (DMD and spectrometer). The window only sends it requests, so it keeps responding while a
 spectrum is being taken. The newest request wins: clicks made while one spectrum is being
 taken become one pattern change.

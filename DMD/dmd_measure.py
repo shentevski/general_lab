@@ -25,9 +25,10 @@ A menu (q quits):
         stationary line alone. If nothing happens, both = scan + stat; the
         excess (sample IN, and sample OUT as the control) and the extra
         absorbance when both are on are reported with their significance.
-  3  live view (lib/dmd_live.py): the spectrum in real time, with lines 1-3
-     switched on and off and their wavelengths typed in the window. Save
-     spectrum keeps the spectrum on screen (in live/).
+  3  live view (lib/dmd_live.py): the spectrum in real time, in nW/nm or raw
+     counts, with lines 1-3 switched on and off and their wavelengths typed in
+     the window, and the power of each line in nW. Save spectrum keeps the
+     spectrum on screen (in live/).
 
 Frames: every spectrum is taken that many times (each one a separate
 spectrum of hw_average x exposure). Results are the mean over the frames;
