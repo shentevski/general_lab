@@ -167,8 +167,14 @@ range `power_w` raises an error rather than extrapolate.
   It holds only while the spectrometer, its fibre and the beam stay where they were in pass 1.
 - **One exposure, one line width.** The factor assumes the counts grow in proportion to the
   exposure, and to the power at a fixed wavelength. This scan doesn't test that (every step
-  uses one exposure). Check it by repeating at another exposure or line width. The peak
-  factor also changes with `line_width_rows`.
+  uses one exposure). Check it by repeating at another exposure or line width. The live view's
+  *Equal width* relies on it: its lines have other numbers of rows. The peak factor also
+  changes with `line_width_rows`.
+- **Complete lines.** The factor is measured with complete lines. A line with a power below 1
+  in the live view has fewer mirrors, and the spectrometer may catch a different part of its
+  light. `python lib/check_thinning.py`, with the power meter in the spectrometer's place, tells
+  whether its nW are still right
+  ([how](measurement_and_wavelength.md#check-the-line-power-check_thinningpy)).
 - **Thermal power sensors** respond in seconds: raise `pm_settle_s` (e.g. 3–5 s) and
   `pm_discard`.
 

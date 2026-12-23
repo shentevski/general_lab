@@ -37,7 +37,9 @@ python calibrate_power.py --analyze <run folder>
 ## Everything else
 
 - Data is saved in `Desktop/DMD_data`, not here (`data_dir` in `calibrate_wavelength.json`).
-- `lib/` is code the three scripts use. The one file in it to run yourself is
-  `python lib/dmd_diagnose.py`, for when sample in and out differ with nothing in the beam.
+- `lib/` is code the three scripts use. Two files in it are to run yourself:
+  - `python lib/dmd_diagnose.py`, for when sample in and out differ with nothing in the beam;
+  - `python lib/check_thinning.py`, which checks the line powers of the live view (0 to 1) with
+    the power meter. Do it once, and again when the optics after the DMD change.
 - `docs/` has the full details: [measurement and wavelength calibration](docs/measurement_and_wavelength.md),
   [power calibration](docs/power_calibration.md).

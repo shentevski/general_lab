@@ -198,6 +198,58 @@ def offset_limits(a, width):
     return lo + h, hi + h - (int(width) - 1)
 
 
+def line_length(a):
+    """Mirrors along a line, i.e. in each of its columns; None for diagonal
+    lines, whose length depends on where they are (they can't be thinned)."""
+    s, c = abs(np.sin(np.deg2rad(a.orientation))), abs(np.cos(np.deg2rad(a.orientation)))
+    return int(a.dmd_height) if c < 1e-6 else int(a.dmd_width) if s < 1e-6 else None
+
+
+def thin_strips(length, n):
+    """Which n of the length mirrors along a line stay in the line (bool array),
+    spread evenly. The choice goes for the whole width of the line, so each of
+    its columns keeps the same n mirrors and the line keeps its spectrum.
+
+    They follow the golden ratio instead of a fixed spacing: a larger n then only
+    adds mirrors to a smaller one, and the light the gaps diffract keeps its
+    angles whatever n is, so the power rises smoothly with n. With a fixed
+    spacing those angles move with n, and the power would jump where a
+    diffraction order starts to miss the optics."""
+    on = np.zeros(int(length), bool)
+    order = np.argsort(np.arange(int(length)) * 0.6180339887498949 % 1.0, kind="stable")
+    on[order[:int(np.clip(n, 0, length))]] = True
+    return on
+
+
+def most_rows(a, offset):
+    """The widest line (rows) at this offset that is on the chip as a whole."""
+    lo, hi = row_limits(a)
+    return max(min(2 * (offset - lo) + 2, 2 * (hi - offset) + 1), 1)       # see line_rows
+
+
+def _widths(offsets, width):
+    """width of show_lines as a tuple with the rows of every line."""
+    if np.ndim(width) and len(width) != len(offsets):
+        raise ValueError("width needs one number, or one for every line")
+    return tuple(int(w) for w in np.broadcast_to(width, len(offsets)))
+
+
+def _mirrors_key(a, offsets, mirrors):
+    """mirrors of show_lines as a tuple with a number for every line, or None
+    when every line is complete."""
+    if mirrors is None:
+        return None
+    full = line_length(a)
+    if full is None:
+        if any(m is not None for m in mirrors):
+            raise ValueError("lines can be thinned at orientation 0 or 90 only")
+        return None
+    if len(mirrors) != len(offsets):
+        raise ValueError("mirrors needs one number for every line")
+    n = tuple(full if m is None else int(np.clip(m, 0, full)) for m in mirrors)
+    return None if all(m == full for m in n) else n
+
+
 # --------------------------------------------------------------------------- #
 # hardware
 # --------------------------------------------------------------------------- #
@@ -227,6 +279,37 @@ class _RigBase:
         return self.background_stack().mean(axis=0)
 
 
+class _Patient:
+    """The spectrometer's .NET driver, made to wait without stopping Python.
+
+    pyCCT waits for a spectrum with `...Async(...).Result`. Result is a .NET
+    property, and pythonnet keeps Python's lock (the GIL) while it reads one, so
+    nothing else in the program runs until the spectrum is in: the live view's
+    window froze for exposure x hw_average, every spectrum. Here the task is
+    waited for with Wait first, a method, during which pythonnet lets the rest of
+    Python run; Result then returns at once."""
+
+    def __init__(self, driver):
+        object.__setattr__(self, "_driver", driver)
+
+    def __setattr__(self, name, value):
+        setattr(self._driver, name, value)
+
+    def __getattr__(self, name):
+        x = getattr(self._driver, name)
+        if not name.endswith("Async"):
+            return x
+
+        def call(*args):
+            task = x(*args)
+            try:
+                task.Wait()                    # a method: pythonnet lets go of the lock
+            except Exception:
+                pass                           # pyCCT meets the same error in .Result
+            return task
+        return call
+
+
 class Rig(_RigBase):
     """DMD (dlpc900_hid) + CCT10 (thorlabs_spectrometer). Raw counts: the SDK
     dark and amplitude correction are off, the scripts take their own
@@ -252,6 +335,8 @@ class Rig(_RigBase):
             self.mw = patterns.MixWavelengths(self.a.dmd_width, self.a.dmd_height)
             self.dmd.enter_otf_mode()
             self.spec = Spectrometer(self.a.spectrometer_id or None)
+            handle = self.spec._require_open()
+            handle.spectrometer = _Patient(handle.spectrometer)
             print(f"spectrometer : {self.spec.device_id}")
             self.spec.amplitude_correction = False
             try:
@@ -281,15 +366,33 @@ class Rig(_RigBase):
 
     # -- DMD ---------------------------------------------------------------
     def _image(self, key):
-        kind, offsets, width = key
+        kind, offsets, widths, mirrors = key
         mw, on, o = self.mw, self.a.line_on, self.a.orientation
         if kind == "all":                      # offsets is True: pass all, False: block all
             return mw.solid_on() if offsets == on else mw.solid_off()
+        if mirrors is not None:
+            return self._thinned(offsets, widths, mirrors)
         if len(offsets) == 1:
-            return mw.one_line_rows(offset=offsets[0], width=width, on=on, orientation=o)
+            return mw.one_line_rows(offset=offsets[0], width=widths[0], on=on, orientation=o)
         make = {2: mw.two_lines_rows, 3: mw.three_lines_rows}[len(offsets)]
-        return make(offsets=list(offsets), widths=[width] * len(offsets), on=on,
-                    orientation=o)
+        return make(offsets=list(offsets), widths=list(widths), on=on, orientation=o)
+
+    def _thinned(self, offsets, widths, mirrors):
+        """The lines as the library draws them, with only some of the mirrors
+        along each line (thin_strips); the others join the field."""
+        from PIL import Image
+
+        field = np.asarray(self.mw.solid_off() if self.a.line_on else self.mw.solid_on())
+        img = field.copy()
+        length = line_length(self.a)
+        for o, w, n in zip(offsets, widths, mirrors):
+            line = np.asarray(self.mw.one_line_rows(offset=o, width=w, on=self.a.line_on,
+                                                    orientation=self.a.orientation))
+            strips = thin_strips(length, n)
+            strips = strips[:, None] if length == img.shape[0] else strips[None, :]
+            m = (line != field).any(axis=2) & strips
+            img[m] = line[m]
+        return Image.fromarray(img)
 
     def _show(self, key):
         if key == self._current:               # already on the DMD: leave it alone
@@ -305,12 +408,16 @@ class Rig(_RigBase):
         self._current = key
         time.sleep(self.a.dmd_settle_s)
 
-    def show_lines(self, offsets, width):
-        self._show(("lines", tuple(int(round(o)) for o in offsets), int(width)))
+    def show_lines(self, offsets, width, mirrors=None):
+        """width: mirror rows, one number for all lines or one for each. mirrors:
+        for each line, how many of the mirrors in each of its columns to use
+        (thin_strips), None = all; None for all lines complete."""
+        self._show(("lines", tuple(int(round(o)) for o in offsets),
+                    _widths(offsets, width), _mirrors_key(self.a, offsets, mirrors)))
 
     def show_all(self, passing):
         """Every mirror in the line state (passing) or in the field state."""
-        self._show(("all", bool(passing), 0))
+        self._show(("all", bool(passing), 0, None))
 
     # -- spectrometer --------------------------------------------------------
     def set_exposure(self, ms):
@@ -360,6 +467,8 @@ class SimRig(_RigBase):
     * DMD: OFF mirrors send light on to the recombining prism (so line_on false
       is right, as in toggle_dmd_patterns.py; true inverts every pattern);
       0.2 % of the light reaches the spectrometer whatever the pattern (scatter);
+      a line with a fraction f of its mirrors passes f (1 + f) / 2 of its light: the
+      gaps diffract the rest past the optics (between f, all of it caught, and f^2);
     * sample: 85 % transmission with absorption bands at 560 nm and 650 nm;
     * spectrometer: 2048 px over 200-1000 nm, 2 nm resolution, 16 bit, dark
       offset ~1000 counts that drifts, read + shot noise, clipping.
@@ -421,15 +530,23 @@ class SimRig(_RigBase):
     def _line_mirrors_pass(self):
         return self.a.line_on != self.OFF_MIRRORS_PASS
 
+    @staticmethod
+    def _thinned(f):
+        """The part of its light a line passes with a fraction f of its mirrors."""
+        return f * (1 + f) / 2
+
     def _same(self, key):
         same, self._current = key == getattr(self, "_current", None), key
         return same
 
-    def show_lines(self, offsets, width):
-        if self._same(("lines", tuple(int(round(o)) for o in offsets), int(width))):
+    def show_lines(self, offsets, width, mirrors=None):
+        n, widths = _mirrors_key(self.a, offsets, mirrors), _widths(offsets, width)
+        if self._same(("lines", tuple(int(round(o)) for o in offsets), widths, n)):
             return
         self.clock += 0.3
-        T = np.clip(sum(self._band(*line_rows(o, width)) for o in offsets), 0, 1)
+        f = np.ones(len(offsets)) if n is None else np.array(n) / line_length(self.a)
+        T = np.clip(sum(p * self._band(*line_rows(o, w))
+                        for p, o, w in zip(self._thinned(f), offsets, widths)), 0, 1)
         self.T = T if self._line_mirrors_pass() else self._band(*row_limits(self.a)) - T
 
     def show_all(self, passing):
@@ -608,7 +725,9 @@ CAL_RUN = "calibration_run.json"
 
 class Calibration:
     """dmd_calibration.csv: the rows with a wavelength_nm (the fit, within the
-    measured range) map offset_rows <-> wavelength, linear in between."""
+    measured range) map offset_rows <-> wavelength, linear in between. Also how wide
+    its lines were on the spectrometer: rows (the line width it was made with, None
+    if it doesn't say), fwhm_at and widest."""
 
     def __init__(self, path: Path):
         d = read_csv(path)
@@ -628,6 +747,14 @@ class Calibration:
         self.lo, self.hi = float(self.wl.min()), float(self.wl.max())
         run = self.path.parent / CAL_RUN
         self.run = _read_json(run) if run.is_file() else None
+        self.rows = ((self.run or {}).get("settings") or {}).get("line_width_rows")
+        width = d.get("fwhm_nm", np.full(ok.shape, np.nan))
+        if width.dtype.kind == "f":
+            ok &= np.isfinite(width) & (width > 0) & (d.get("used", ok) == 1)
+            o = np.flatnonzero(ok)[np.argsort(d["offset_rows"][ok])]
+            self._fwhm = d["offset_rows"][o], width[o]
+        else:
+            self._fwhm = np.empty(0), np.empty(0)
 
     def offset_for(self, wl_nm) -> int:
         """The mirror row (integer) closest to wl_nm."""
@@ -640,6 +767,18 @@ class Calibration:
     def nm_per_row(self, wl_nm) -> float:
         o = self.offset_for(wl_nm)
         return abs(self.wl_at(o + 0.5) - self.wl_at(o - 0.5))
+
+    def fwhm_at(self, offset) -> float:
+        """FWHM (nm) of the calibration's own line there; NaN if it has none."""
+        return float(np.interp(offset, *self._fwhm)) if self._fwhm[0].size else np.nan
+
+    @property
+    def widest(self) -> float:
+        """FWHM (nm) of the widest line in the calibration; NaN if it has none. Each
+        is the median of five neighbours, so that a single odd one doesn't count."""
+        w = self._fwhm[1]
+        return float(max((np.median(w[max(i - 2, 0):i + 3]) for i in range(w.size)),
+                         default=np.nan))
 
     def check(self, a):
         """Refuse a calibration made with another DMD geometry: its offsets would

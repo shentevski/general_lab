@@ -26,9 +26,10 @@ A menu (q quits):
         excess (sample IN, and sample OUT as the control) and the extra
         absorbance when both are on are reported with their significance.
   3  live view (lib/dmd_live.py): the spectrum in real time, in nW/nm or raw
-     counts, with lines 1-3 switched on and off and their wavelengths typed in
-     the window, and the power of each line in nW. Save spectrum keeps the
-     spectrum on screen (in live/).
+     counts, with lines 1-3 switched on and off, their wavelengths and powers
+     (0 to 1, made with fewer mirrors) typed in the window, and the power of
+     each line in nW. The lines can be equally wide in mirror rows or in nm, or
+     equally bright. Save spectrum keeps the spectrum on screen (in live/).
 
 Frames: every spectrum is taken that many times (each one a separate
 spectrum of hw_average x exposure). Results are the mean over the frames;
@@ -79,7 +80,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))   # the shared 
 from dmd_common import (HERE, SETTINGS, Calibration, ask_choice, ask_exposure,
                         ask_float, ask_int, clipped, data_root, fill_report, find_calibration,
                         find_peak, finish_figure, float_or_none, get_plt, hardware_args,
-                        interp_background, make_rig, new_folder, parse_config,
+                        interp_background, line_rows, make_rig, new_folder, parse_config,
                         read_csv, stamp, str2bool, write_csv)
 from power_conversion import Conversion, choose
 
@@ -350,10 +351,11 @@ def band_window(wl, out, target, nominal_hw, a, search):
     return centre - hw, centre + hw, centre, fwhm
 
 
-def search_radius(a, target, others):
-    """search_nm, but never as far as half-way to another peak."""
+def search_radius(a, target, others, width=0):
+    """search_nm, or the line's width (nm) if that is more, but never as far as
+    half-way to another peak."""
     d = [abs(target - o) for o in others if o != target]
-    return min([a.search_nm] + [0.5 * x for x in d])
+    return min([max(a.search_nm, width)] + [0.5 * x for x in d])
 
 
 def load_meta(path: Path):
@@ -1084,9 +1086,12 @@ def plot_interaction(a, path, meta, res, wl, delta, stat, n, pw=None, delta_nw=N
 
 
 def lines_overlap(offsets, width):
-    for i in range(len(offsets)):
-        for j in range(i + 1, len(offsets)):
-            if abs(offsets[i] - offsets[j]) < width:
+    """The first two lines that share mirror rows, or None. width: rows, one number
+    for all lines or one for each."""
+    rows = [line_rows(o, w) for o, w in zip(offsets, np.broadcast_to(width, len(offsets)))]
+    for i in range(len(rows)):
+        for j in range(i + 1, len(rows)):
+            if rows[i][0] <= rows[j][1] and rows[j][0] <= rows[i][1]:
                 return i, j
     return None
 

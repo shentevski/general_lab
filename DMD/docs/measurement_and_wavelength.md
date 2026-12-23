@@ -12,9 +12,10 @@ source → prism → spectrum on the DMD (lines pick bands) → prism (recombine
 |---|---|
 | `calibrate_wavelength.py` + `settings/calibrate_wavelength.json` | steps one line across the DMD, finds each peak's centre wavelength → `dmd_calibration.csv` |
 | `dmd_measure.py` + `settings/dmd_measure.json` | single measurements (1–3 wavelengths) and scans, sample in / out, analysis |
-| `lib/dmd_live.py` | the live view of `dmd_measure.py` (menu 3): the spectrum in real time, in nW/nm or counts, lines 1–3 switched on and off in the window, Save spectrum for the one on screen ([Live view](#live-view)) |
+| `lib/dmd_live.py` | the live view of `dmd_measure.py` (menu 3): the spectrum in real time, in nW/nm or counts, lines 1–3 switched on and off, their power set (0 to 1), and equal in pixel width, in nm or in power; Save spectrum for the one on screen ([Live view](#live-view)) |
 | `lib/dmd_common.py` | hardware, simulator, peak finder, calibration file |
 | `lib/power_conversion.py` + `settings/WM-AC3_conversion/` | counts → nW, picking the power calibration, and the built-in WM‑AC3 one ([Power units](#power-units)) |
+| `lib/check_thinning.py` | checks the live view's line power (0 to 1) with the power meter ([how](#check-the-line-power-check_thinningpy)) |
 | `lib/dmd_diagnose.py` | troubleshooting: why IN ≠ OUT with nothing in the beam, and where the time goes |
 
 Hardware: [`dlp6500-hid`](https://github.com/shentevski/dlp6500-hid) (`import dlpc900_hid`), the
@@ -401,76 +402,87 @@ setup; **Save spectrum** keeps the spectrum on screen (see below). The code is i
 1. Type the exposure in the terminal (Enter keeps the last one). The window opens and takes
    a background (see below).
 2. Type a wavelength in a line's box and press Enter (or click anywhere else).
-3. Check the line's box. The DMD shows exactly the checked lines: one box checked = one
-   line, two = two lines, three = three lines. With none checked, the DMD blocks everything.
+3. For less than the full power, type a number from 0 to 1 in its power box
+   ([Line power](#line-power-0-to-1)).
+4. Choose what the lines have in common: **Equal pixel width**, **Equal width** (in nm) or
+   **Equal power** ([Equal lines](#equal-lines-pixel-width-width-or-power)).
+5. Click the line's **OFF** button: it turns blue and says **ON**. The DMD shows exactly the lines
+   that are on; with none, it blocks everything.
 
-What the window shows:
+What the window shows, from top to bottom:
+- **The brightest pixel** as % of full scale: the raw counts, before the background is subtracted.
+  It turns red and says CLIPPED when the detector saturates. Under it, the exposure, the averages
+  (`hw_average`) and the spectra per second.
 - **Spectrum:** power per nm (nW/nm, background subtracted) against wavelength, over the
-  calibrated range ± 20 nm. It is hatched where there is no power calibration.
-- **Title:** the exposure, `hw_average`, the spectra per second, and the brightest raw pixel as
-  % of full scale. It turns red and says CLIPPED when the spectrum clips, in both views.
+  calibrated range ± 20 nm. It is hatched where there is no power calibration. Each line on the
+  DMD is marked at its calibrated wavelength, with its number.
 - **Show counts** switches to the raw counts (no background subtracted), and **Show power**
   back. In counts, the dashed grey line is `full_scale_counts`, where the detector saturates.
   Without a power calibration (`power_conversion: null`) there are only counts.
-- **Markers:** each line on the DMD is marked by a dashed vertical line in its colour, at
-  its calibrated wavelength, with its number on top.
-- **One row per line:** the checkbox, a square in the line's colour, the wavelength box, and
-  the peak measured near the line: its centre, FWHM (full width at half maximum) and power in
-  nW (in counts: its brightest pixel). A peak with less than `min_signal_counts` above the
-  background shows as "no peak here".
-- **"allowed:"** above the boxes: the wavelengths the boxes accept, i.e. the calibrated
-  range rounded inwards to 0.1 nm, and the calibration it comes from.
-- **"DMD now:"** what the DMD shows at this moment ("changing …" while a new pattern goes on).
-- Messages at the bottom.
+- **The lines,** a table with a row for each:
+  - *set:* ON / OFF, the wavelength and the power. The small print above the boxes says what they
+    accept: the calibrated range, rounded inwards to 0.1 nm (with equal power, only where the
+    power calibration holds), and 0 to 1.
+  - *measured:* the peak near the line: its centre, FWHM (full width at half maximum) and power
+    in nW (with **Show counts**, its brightest pixel). A peak with less than `min_signal_counts`
+    above the background shows as "no peak here".
+  - *made with:* how many mirror rows the line has, and how many of the mirrors in each column.
+- **The box at the bottom:** what the DMD shows at this moment ("changing …" while a new pattern goes
+  on), and messages. Under it, the calibrations in use and when the background was taken.
 
 **Power:** the same as in the other modes ([Power units](#power-units)): the same power
 calibration, and the same window around each peak. So a line's nW is what a single
 measurement gives, from one spectrum instead of the mean of many. The window names the power
-calibration, and warns in red if it was made with another setup. Next to a line's nW:
-- "no power calibration": the line's centre is outside the calibrated range;
-- "too low: CLIPPED": the detector is saturated there, so use a shorter exposure;
-- "too high: overlap": the windows of two lines overlap (lines closer than about 3 × their
-  FWHM), so each one also counts some of the other's light.
+calibration, and warns in red if it was made with another setup. A line's row says when its nW
+can't be trusted:
+- "no power calibration here": the line's centre is outside the calibrated range;
+- "CLIPPED: the power reads too low": the detector is saturated there, so use a shorter exposure;
+- "overlaps a neighbour: the power reads too high": the windows of two lines overlap (lines
+  closer than about 3 × their FWHM), so each one also counts some of the other's light.
 
 **Background:** taken when the window opens, as in the other modes (`background`, averaged over
 `background_frames`). The exposure can't change while the window is open, so the background always
 fits it. **New background** takes it again, for when the room light or the detector's dark level
 has changed; the lines go off for that moment. The window shows when it was taken.
 
-**Colours:** each line has the approximate colour of light of its wavelength (Dan Bruton's
-approximation; outside 380–780 nm, the colour at the nearer end). A line without a
-wavelength is grey.
+**Colours:** blue is what is in use (a line that is on, the option chosen, the box you are typing
+in), yellow an entry that is not applied yet, red what was refused or is wrong. The square with a
+line's number has the approximate colour of light of its wavelength (Dan Bruton's approximation;
+outside 380–780 nm, the colour at the nearer end); it is grey while the line has no wavelength.
 
-**Refused entries:** a wavelength outside the allowed range is refused. So is one that puts a
-checked line closer than `line_width_rows` mirror rows to another checked line, because the
-two lines would overlap on the DMD. The line stays where it was, the box turns red, and the
-message at the bottom says why. Checking a line that has no wavelength yet is refused too.
+**Refused entries:** a wavelength outside the allowed range is refused. So is one whose line
+would share mirror rows with another line that is on. The line stays where it was, the box turns
+red, and the message at the bottom says why. Switching on a line that has no wavelength yet is
+refused too, and so is a power below 0 or above 1, or a width or option with which the lines
+that are on would overlap.
 
 **Save spectrum:** saves the spectrum on screen in `<data_dir>/live/`, next to `single/` and
 `scan/`, as `<date>_<time>_live_*`:
 - `spectrum.csv`: `wavelength_nm`, `raw_counts` (every pixel, nothing subtracted), and with a
   power calibration `background_counts`, `net_counts` (raw − background) and `power_nW_per_nm`;
 - `meta.json`: the settings, as in the other modes (exposure, `hw_average`, calibration,
-  hardware), the time the spectrum was taken, and the three lines: checked or
-  not, wavelength, offset (mirror rows), calibrated wavelength, whether it was on the DMD,
-  and the peak measured there (centre, FWHM, brightest pixel, power and its window; `null` when
-  there is none);
+  hardware), the time the spectrum was taken, what the lines had in common (`lines_equal`:
+  `rows`, `width` or `power`, with `equal_width_nm` or `equal_power_nW`), and the three lines:
+  on or off (`checked`), wavelength, offset (mirror rows), calibrated wavelength, whether it was
+  on the DMD, the peak measured there (centre, FWHM, brightest pixel, power and its window;
+  `null` when there is none), and how it was made: the power typed (`power_fraction`), its
+  `rows`, `share_of_full_power` (and `share_measured`) and the mirrors in each column;
 - `power_conversion.json`: which power calibration made the nW;
 - `window.png`: a picture of the window.
 
-The file always holds a spectrum taken with the checked lines on the DMD. If you click while
-the DMD is still changing, the message says so and the next spectrum with those lines is
-saved; if you close the window first, nothing is saved (the terminal says so). With no line
-checked, you save the spectrum with the DMD blocking everything, i.e. the background. A
+The file always holds a spectrum taken with the lines that are on. If you click while the DMD is
+still changing, the message says so and the first spectrum with those lines is saved; if you
+close the window before that, nothing is saved (the terminal says so). With all lines off, you
+save the spectrum with the DMD blocking everything, i.e. the background. A
 second save in the same second gets `_2`. `--analyze` does not read these files: it is for
 single measurements and scans.
 
 **Zoom:** the y axis follows the data. Zooming or panning with the toolbar holds it still;
 Home (the house button) makes it follow again.
 
-**Ending:** Stop, `q`, or closing the window returns to the menu; so does Ctrl+C in the
-terminal. The lines and their wavelengths come back the next time you open the live view,
-until you quit the menu.
+**Ending:** Close, `q`, or closing the window returns to the menu; so does Ctrl+C in the
+terminal. The lines, their wavelengths and powers and what they have in common come back the
+next time you open the live view, until you quit the menu.
 
 **Speed:** at most 10 spectra per second. One spectrum takes the exposure × `hw_average`
 plus the spectrometer's own overhead; a pattern change adds the DMD upload and
@@ -481,6 +493,99 @@ taken become one pattern change.
 
 The live view needs a plot window: with `show_plots: false`, or where matplotlib cannot open
 a window, it says so and goes back to the menu.
+
+### Equal lines: pixel width, width or power
+
+Three buttons say what the lines have in common. The blue one is in use, and the text next to
+them says what it gives.
+
+| button | equal | what limits it |
+|---|---|---|
+| **Equal pixel width** | mirror rows: `line_width_rows` for every line | nothing; the width in nm differs, as the prism spreads the blue more than the red |
+| **Equal width** | the width in nm on the spectrometer (FWHM): the number in the box | narrow: the blur of the optics; wide: the next line |
+| **Equal power** | the nW at power 1 | the dimmest line; only where the power calibration holds |
+
+**Equal width** gives every line as many rows as its width takes.
+- **The number in the box** starts at the widest line in the wavelength calibration, rounded up
+  to 0.1 nm: then no line needs fewer rows than it had there. Type another width and press
+  Enter to change it.
+- **Narrower** works too: the wide lines then get fewer rows than `line_width_rows`, and less
+  light. Below a certain width only the light goes down, because the optics blur every line.
+  Its row then says "its narrowest", and the message says how wide it is.
+- **The number of rows is measured:** the wavelength calibration gives a first estimate, then the
+  line alone on the DMD shows how wide it is, until the width is right within half a row
+  (0.04–0.09 nm in the simulation).
+- "uneven spectrum": the light changes so much across the line that part of it is below half
+  its maximum, so its FWHM is smaller than what its rows span. It gets no more rows then.
+
+**Equal power** gives every line the full power of the dimmest one, by leaving out mirrors of the
+others ([Line power](#line-power-0-to-1)). The lines have `line_width_rows` rows.
+- **Choose it without a sample in the beam.** The spectrometer measures the power, so what a
+  sample absorbs would count. Then the mirrors are held, and the sample can go in.
+- **Lines that are off count too**, if they have a wavelength. So a line keeps its power while you
+  switch others on and off. To leave a line out, switch it off and empty its wavelength box.
+- The power boxes still work: 0.5 is half of the common power.
+- It is as right as the power calibration, plus about 1 % for each line's mirrors.
+
+Neither needs a calibration of its own. Each line is alone on the DMD while it is measured, about
+15 s for three lines at 150 ms × 5, and what was found is then held. Clicking the button in use
+again (or typing the same width again) measures all lines again.
+
+### Line power (0 to 1)
+
+1 is the complete line, 0.5 half its power, 0 none. Each line has its own. (With equal power, 1
+is the common power, i.e. the full power of the dimmest line.)
+
+- **How:** fewer mirrors. Every column of the line keeps the same number of mirrors, spread
+  evenly along it, so the line keeps its wavelength and width. With 1080 mirrors in a column,
+  one mirror is about 0.1 % of the full power.
+- **The number of mirrors is measured.** Half the mirrors give roughly between a half and a
+  quarter of the power, because the gaps diffract light to the sides and the optics may miss
+  it. So when you type a power, the line is alone on the DMD for a few seconds: complete, then
+  with fewer mirrors, until its counts are the fraction you asked for, within 1 %. That takes
+  three or four patterns with two spectra each, e.g. 6–8 s at 150 ms × 5. If the complete line
+  would clip, all of it is done at a shorter exposure.
+- **Then it is held.** The number of mirrors doesn't change any more, so the line's power
+  follows the lamp's. Switching the line off and on keeps it. A new wavelength is measured by
+  itself. To measure it again, type the power again (the same number will do).
+- **A sample in the beam** doesn't change it: every one of these spectra goes through the sample.
+- **The line's row** says for example "20 rows · 664 of 1080 mirrors" and under it "0.499 of full
+  power": what was measured, with a ± when the noise is more than 2 % of it. "not corrected"
+  means the line was too dim to measure: it then has that fraction of its *mirrors*, and
+  usually less power than you asked for. A longer exposure helps.
+- It is a fraction of the counts at the spectrometer. To see whether the light at the sample
+  goes down by the same fraction, run [`check_thinning.py`](#check-the-line-power-check_thinningpy)
+  once.
+- Single measurements and scans (menu 1 and 2) always use complete lines. The lines must be
+  vertical or horizontal (`orientation` 90 or 0).
+
+## Check the line power: `check_thinning.py`
+
+When the live view gives a line half its power, does the power meter also see half? The
+spectrometer may miss more (or less) of the light the mirror gaps diffract than your sample
+does. Run this once, and again when the optics after the DMD change:
+
+```
+python lib/check_thinning.py
+```
+
+1. Choose the wavelengths (Enter takes five across the calibrated range).
+2. Choose where the power meter goes:
+   - **1, at the sample's place:** is a line's 0 to 1 also the fraction of its power there?
+   - **2, in the spectrometer's place**, as in `calibrate_power.py`: are the nW of a line with
+     fewer mirrors right?
+3. **Pass 1, spectrometer:** every line complete, with 0.75, 0.5, 0.3 and 0.15 of its mirrors
+   (`--parts`), and complete again. Choose the exposure as for the power calibration.
+4. **Pass 2, power meter:** the same lines.
+
+It prints every line's power relative to the complete line, from both instruments, and their
+ratio. `<<` marks a difference of more than 3 % and 3 standard errors. "What it means" says
+whether they agree. If they don't, `thinning.png` shows how far off the live view is, for each
+wavelength. "(noisy)" marks a power too weak to tell: more `--pm-readings` help.
+
+The settings of the power meter and the number of frames come from `calibrate_power.json`.
+Results are saved in `<data_dir>/diagnostics/<date>_<time>_thinning/`: `thinning.csv`,
+`thinning.png`, `raw.npz` (every spectrum and reading) and `thinning.json` (the settings).
 
 ## Troubleshooting: `dmd_diagnose.py`
 
@@ -517,5 +622,6 @@ in `<data_dir>/diagnostics/<date>_<time>/`.
 `--simulate` uses a white‑LED‑like source, a non‑linear prism, 0.2 % DMD scatter, a sample
 with absorption bands at 560 and 650 nm, and a noisy 2048‑pixel spectrometer that clips at
 full scale. It models OFF mirrors as the ones that pass light, so `line_on: true` is caught.
+A line with a fraction f of its mirrors passes f (1 + f) / 2 of its light.
 In simulation the calibration matches the true line centres to about 0.015 nm. The measured
 transmissions match the sample's, e.g. 0.684 vs 0.685 at 620 nm.
